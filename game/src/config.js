@@ -1,29 +1,34 @@
-// Sahara Sprint — shared constants: stage size, race format, physics
-// tuning and the championship points table. Everything else reads from
-// here so the game's feel can be retuned in one place.
+// config.js — shared constants for Sahara Sprint: canvas size, race format,
+// points table and the tuning knobs every other module reads.
 
 export const VIEW_W = 1280;
 export const VIEW_H = 720;
 
-export const FIXED_DT = 1 / 60; // simulation step, seconds
 export const RACE_LAPS = 3;
-export const FIELD_SIZE = 8; // cars on track in a race
-export const PLAYER_GRID_SLOT = 3; // 0-based grid slot for the player
+export const FIELD_SIZE = 8; // cars on the grid: the player plus seven rivals
 
-export const CHAMPIONSHIP_ORDER = ['dunes', 'canyon', 'touge', 'neon'];
-export const POINTS_TABLE = [15, 12, 10, 8, 6, 5, 4, 3];
+// Championship points for places 1..8.
+export const POINTS_TABLE = [10, 8, 6, 5, 4, 3, 2, 1];
 
+// Boost meter: 0..100. Drifting, near misses and drafting charge it;
+// Space spends it.
 export const BOOST_MAX = 100;
-export const BOOST_DRAIN = 42; // per second while boosting
-export const BOOST_DRIFT_GAIN = 26; // per second of drift
-export const BOOST_NEAR_MISS_GAIN = 18;
-export const BOOST_TOP_MULT = 1.34;
-export const BOOST_ACCEL_MULT = 1.8;
+export const BOOST_DRAIN_PER_SEC = 42;
+export const BOOST_DRIFT_CHARGE = 15; // per second of held drift
+export const BOOST_NEAR_MISS = 12;
+export const BOOST_DRAFT_MULT = 2.5; // charge multiplier while slipstreaming
 
-export const DRIFT_MIN_SLIP = 52; // lateral px/s before a drift counts
-export const DRIFT_MIN_SPEED = 118; // forward px/s before a drift counts
+// Drift score multiplier climbs one step per 0.6 s of unbroken drift, to x5.
+export const DRIFT_MULT_STEP_SEC = 0.6;
+export const DRIFT_MULT_MAX = 5;
 
-export const STORAGE_BEST_LAP = 'sahara-sprint-best-lap';
-export const STORAGE_MUTED = 'sahara-sprint-muted';
+// Slipstream: run this close behind a rival for this long and DRAFT engages.
+export const DRAFT_RANGE = 88; // px ahead of the player's nose
+export const DRAFT_LANE = 30; // px of lateral slack inside the slipstream
+export const DRAFT_ENGAGE_SEC = 0.35;
+export const DRAFT_TOP_BONUS = 26; // px/s added to top speed while drafting
+export const DRAFT_ACCEL_BONUS = 55; // px/s^2 added while drafting
 
-export const FONT = '"Segoe UI", system-ui, -apple-system, sans-serif';
+export const COUNTDOWN_SEC = 3;
+
+export const FONT_STACK = '"Trebuchet MS", "Segoe UI", Verdana, sans-serif';

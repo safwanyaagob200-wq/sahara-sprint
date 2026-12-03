@@ -1,16 +1,9 @@
-/* Sahara Sprint — page chrome. The game itself is drawn entirely on the
-   canvas; this stylesheet only centres the stage and paints the letterbox. */
-
-* {
-  box-sizing: border-box;
-}
-
-html,
-body {
+/* Sahara Sprint — page chrome only; the game itself is all canvas. */
+html, body {
   margin: 0;
   padding: 0;
+  background: #07080f;
   height: 100%;
-  background: #07090f;
   overflow: hidden;
 }
 
@@ -18,22 +11,13 @@ body {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-family: "Segoe UI", system-ui, -apple-system, sans-serif;
-  -webkit-user-select: none;
-  user-select: none;
-  -webkit-tap-highlight-color: transparent;
-}
-
-#stage {
-  width: min(100vw, 177.78vh);
-  aspect-ratio: 16 / 9;
-  box-shadow: 0 0 90px rgba(0, 0, 0, 0.85);
 }
 
 canvas#game {
+  width: 100vw;
+  height: 100vh;
   display: block;
-  width: 100%;
-  height: 100%;
   touch-action: none;
-  background: #0b0e16;
+  user-select: none;
+  -webkit-user-select: none;
 }

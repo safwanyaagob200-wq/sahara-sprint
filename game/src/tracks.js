@@ -1,202 +1,335 @@
-// Sahara Sprint — the four circuits. Each track is a closed Catmull-Rom
-// loop through hand-placed control points, sampled into a dense polyline
-// with arc lengths, tangents and curvature. This module owns geometry
-// only: how a track is shaped, how far a point sits from its centreline,
-// and the theme palette the renderer paints from.
+// tracks.js — the four Sahara Sprint circuits. Each layout starts as a ring
+// of control points, is resampled into an arc-length-uniform centreline with
+// tangents and curvature, then gains brake boards on its hardest corners and
+// a seeded scatter of scenery that never touches the road.
 
-import { clamp } from './random.js';
+import { makeRng, randRange, clamp } from './random.js';
 
-const SAMPLES = 900;
+const SAMPLES = 720;
+const FIELD_X = 108;
+const FIELD_Y = 102;
 
-const TRACK_DEFS = [
-  {
-    id: 'touge',
-    name: 'SAKURA TOUGE',
-    sub: 'Kiri-Kiri Pass · Night Rain',
-    roadHalf: 40,
-    dark: true,
-    wet: true,
-    rain: true,
-    points: [
-      [228, 556], [338, 468], [252, 388], [386, 330], [302, 238],
-      [472, 208], [566, 302], [702, 248], [762, 342], [922, 298],
-      [1014, 382], [928, 470], [1032, 560], [828, 604], [658, 540],
-      [520, 602], [362, 622],
-    ],
-    palette: {
-      ground: '#101a26', groundFar: '#0a1119', road: '#232a35', roadEdge: '#cfd8e6',
-      kerbA: '#d8404f', kerbB: '#e8ecf2', line: '#f5d76a',
-      tree: ['#14351f', '#1a4429', '#0f2c1a', '#20502f'], sakura: ['#e8a0bf', '#f2b8d0', '#dd8fb4'],
-      rock: '#3a4552', accent: '#ff5d73',
-    },
-  },
+// ---------------------------------------------------------------- layouts
+
+const LAYOUTS = [
   {
     id: 'dunes',
-    name: 'GOLDEN DUNES',
-    sub: 'Sahara Circuit · Home GP',
-    roadHalf: 47,
-    dark: false,
-    wet: false,
-    rain: false,
+    name: 'Golden Dunes',
+    sub: 'Home of the Sahara Cup',
+    theme: 'dunes',
+    halfWidth: 46,
+    seed: 1101,
     points: [
-      [240, 520], [180, 360], [230, 210], [420, 140], [640, 170],
-      [760, 108], [980, 150], [1120, 260], [1080, 430], [1140, 560],
-      [900, 622], [640, 580], [430, 632],
+      [90, 300], [150, 150], [300, 80], [500, 60], [700, 75], [860, 130],
+      [905, 260], [840, 330], [720, 300], [660, 420], [490, 470],
+      [310, 455], [170, 410],
     ],
-    palette: {
-      ground: '#dcb26a', groundFar: '#c99e52', road: '#4c4a4c', roadEdge: '#f3e9d2',
-      kerbA: '#c8402f', kerbB: '#f5efe0', line: '#f7e8b0',
-      tree: ['#4d7c3a', '#5d8a42', '#3f6d31'], sakura: [],
-      rock: '#a9803e', accent: '#ffb52e',
-    },
-  },
-  {
-    id: 'neon',
-    name: 'NEON CITY',
-    sub: 'Neon Bay · Wet Streets',
-    roadHalf: 46,
-    dark: true,
-    wet: true,
-    rain: false,
-    points: [
-      [168, 158], [452, 116], [772, 142], [1068, 112], [1172, 232],
-      [1108, 408], [1178, 552], [972, 636], [688, 596], [452, 648],
-      [228, 606], [138, 452], [186, 302],
-    ],
-    palette: {
-      ground: '#0d1020', groundFar: '#070912', road: '#262b38', roadEdge: '#454f66',
-      kerbA: '#ff4fd8', kerbB: '#37e0e6', line: 'rgba(170,240,255,0.85)',
-      tree: ['#12283a', '#0e3444', '#173a2e'], sakura: ['#f79ec4', '#f27fb1', '#e86a9d'],
-      rock: '#232a3a', accent: '#ff4fd8',
-    },
   },
   {
     id: 'canyon',
-    name: 'CANYON RUN',
-    sub: 'Red Mesa · Late Light',
-    roadHalf: 44,
-    dark: false,
-    wet: false,
-    rain: false,
+    name: 'Canyon Run',
+    sub: 'Red-rock switchbacks',
+    theme: 'canyon',
+    halfWidth: 44,
+    seed: 2202,
     points: [
-      [200, 300], [330, 180], [560, 212], [700, 130], [900, 192],
-      [1080, 160], [1150, 322], [1010, 402], [1100, 542], [880, 602],
-      [700, 520], [520, 602], [330, 560], [190, 460],
+      [80, 140], [260, 70], [470, 95], [640, 60], [860, 110], [905, 240],
+      [790, 300], [830, 440], [640, 480], [470, 400], [290, 470],
+      [130, 370], [70, 250],
     ],
-    palette: {
-      ground: '#b06a42', groundFar: '#96552f', road: '#51423a', roadEdge: '#eed9bd',
-      kerbA: '#a83226', kerbB: '#f2e3c8', line: '#ffe9a8',
-      tree: ['#5c7038', '#6b8040'], sakura: [],
-      rock: '#7e3f22', accent: '#ff8c42',
-    },
+  },
+  {
+    id: 'touge',
+    name: 'Sakura Touge',
+    sub: 'Night rain over the pass',
+    theme: 'touge',
+    halfWidth: 38,
+    seed: 3303,
+    points: [
+      [140, 440], [330, 425], [440, 340], [360, 250], [480, 165],
+      [650, 180], [740, 105], [880, 140], [905, 270], [830, 410],
+      [650, 455], [460, 440], [290, 465], [170, 468],
+    ],
+  },
+  {
+    id: 'neon',
+    name: 'Neon City',
+    sub: 'Wet streets, bright signs',
+    theme: 'neon',
+    halfWidth: 42,
+    seed: 4404,
+    points: [
+      [150, 110], [430, 85], [700, 90], [880, 120], [915, 280],
+      [860, 430], [640, 465], [480, 385], [320, 455], [160, 420],
+      [115, 260],
+    ],
   },
 ];
 
-function catmullRom(p0, p1, p2, p3, t) {
+const NEON_SIGNS = [
+  'NEON BAY', 'ARCADE', 'RAMEN 24H', 'TURBO', 'SAHARA GP',
+  'HOTEL LUMEN', 'PIT STOP 24H', 'DRIFT KING', 'NOODLE BAR', 'KTV STAR',
+];
+
+const DECOR_KINDS = {
+  dunes: ['cactus', 'rock', 'tuft', 'ripple', 'rock', 'tuft'],
+  canyon: ['mesa', 'boulder', 'rock', 'scrub', 'boulder', 'rock'],
+  touge: ['pine', 'pine', 'sakura', 'pine', 'sakura', 'rock'],
+  neon: ['tower', 'tower', 'tower', 'signpost'],
+};
+
+// ---------------------------------------------------------------- building
+
+function catmull(p0, p1, p2, p3, t) {
   const t2 = t * t;
   const t3 = t2 * t;
-  return [
-    0.5 * (2 * p1[0] + (-p0[0] + p2[0]) * t + (2 * p0[0] - 5 * p1[0] + 4 * p2[0] - p3[0]) * t2 + (-p0[0] + 3 * p1[0] - 3 * p2[0] + p3[0]) * t3),
-    0.5 * (2 * p1[1] + (-p0[1] + p2[1]) * t + (2 * p0[1] - 5 * p1[1] + 4 * p2[1] - p3[1]) * t2 + (-p0[1] + 3 * p1[1] - 3 * p2[1] + p3[1]) * t3),
-  ];
+  return 0.5 * (
+    2 * p1 +
+    (-p0 + p2) * t +
+    (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 +
+    (-p0 + 3 * p1 - 3 * p2 + p3) * t3
+  );
+}
+
+// Dense-sample the closed spline, then walk it to SAMPLES arc-uniform points.
+function resample(ctrl) {
+  const n = ctrl.length;
+  const dense = [];
+  const per = 60;
+  for (let i = 0; i < n; i++) {
+    const p0 = ctrl[(i + n - 1) % n];
+    const p1 = ctrl[i];
+    const p2 = ctrl[(i + 1) % n];
+    const p3 = ctrl[(i + 2) % n];
+    for (let j = 0; j < per; j++) {
+      const t = j / per;
+      dense.push({
+        x: catmull(p0[0], p1[0], p2[0], p3[0], t) + FIELD_X,
+        y: catmull(p0[1], p1[1], p2[1], p3[1], t) + FIELD_Y,
+      });
+    }
+  }
+  const cum = [0];
+  for (let i = 1; i <= dense.length; i++) {
+    const a = dense[i - 1];
+    const b = dense[i % dense.length];
+    cum.push(cum[i - 1] + Math.hypot(b.x - a.x, b.y - a.y));
+  }
+  const total = cum[cum.length - 1];
+  const pts = [];
+  let seg = 0;
+  for (let i = 0; i < SAMPLES; i++) {
+    const target = (i / SAMPLES) * total;
+    while (seg < cum.length - 2 && cum[seg + 1] < target) seg++;
+    const span = cum[seg + 1] - cum[seg] || 1;
+    const f = (target - cum[seg]) / span;
+    const a = dense[seg % dense.length];
+    const b = dense[(seg + 1) % dense.length];
+    pts.push({ x: a.x + (b.x - a.x) * f, y: a.y + (b.y - a.y) * f, arc: target });
+  }
+  return { pts, total };
 }
 
 function buildTrack(def) {
-  const pts = def.points;
-  const n = pts.length;
-  const samples = [];
-  const perSeg = Math.floor(SAMPLES / n);
-  for (let i = 0; i < n; i++) {
-    const p0 = pts[(i + n - 1) % n];
-    const p1 = pts[i];
-    const p2 = pts[(i + 1) % n];
-    const p3 = pts[(i + 2) % n];
-    for (let j = 0; j < perSeg; j++) {
-      const [x, y] = catmullRom(p0, p1, p2, p3, j / perSeg);
-      samples.push({ x, y, ang: 0, d: 0, curve: 0 });
+  const { pts, total } = resample(def.points);
+  const step = total / SAMPLES;
+  // Tangents and smoothed curvature.
+  for (let i = 0; i < SAMPLES; i++) {
+    const prev = pts[(i + SAMPLES - 1) % SAMPLES];
+    const next = pts[(i + 1) % SAMPLES];
+    pts[i].ang = Math.atan2(next.y - prev.y, next.x - prev.x);
+  }
+  const rawCurv = new Float32Array(SAMPLES);
+  for (let i = 0; i < SAMPLES; i++) {
+    const a = pts[(i + SAMPLES - 3) % SAMPLES].ang;
+    const b = pts[(i + 3) % SAMPLES].ang;
+    let d = b - a;
+    while (d > Math.PI) d -= Math.PI * 2;
+    while (d < -Math.PI) d += Math.PI * 2;
+    rawCurv[i] = d / (6 * step); // radians per px
+  }
+  for (let i = 0; i < SAMPLES; i++) {
+    let sum = 0;
+    for (let k = -8; k <= 8; k++) sum += rawCurv[(i + k + SAMPLES) % SAMPLES];
+    const curv = sum / 17;
+    pts[i].curv = curv;
+    // AI target speed factor: gentle bends flat out, hairpins near 0.45.
+    pts[i].speedFactor = clamp(1.12 - Math.abs(curv) * 240, 0.44, 1);
+  }
+
+  const track = {
+    ...def,
+    points: pts,
+    length: total,
+    step,
+    boards: [],
+    decor: [],
+    lamps: [],
+  };
+  placeBrakeBoards(track);
+  scatterDecor(track);
+  placeLamps(track);
+  return track;
+}
+
+// Brake boards (150 / 100 / 50) on the outside of the three hardest corners.
+function placeBrakeBoards(track) {
+  const { points: pts, length, halfWidth } = track;
+  const peaks = [];
+  for (let i = 0; i < SAMPLES; i++) {
+    const c = Math.abs(pts[i].curv);
+    const prev = Math.abs(pts[(i + SAMPLES - 4) % SAMPLES].curv);
+    const next = Math.abs(pts[(i + 4) % SAMPLES].curv);
+    if (c > 0.0021 && c >= prev && c >= next) peaks.push({ i, c });
+  }
+  peaks.sort((a, b) => b.c - a.c);
+  const chosen = [];
+  for (const p of peaks) {
+    if (chosen.every((q) => Math.abs(q.i - p.i) > 90)) chosen.push(p);
+    if (chosen.length === 3) break;
+  }
+  for (const peak of chosen) {
+    const apexArc = pts[peak.i].arc;
+    const outside = pts[peak.i].curv > 0 ? -1 : 1; // boards sit off the outside kerb
+    for (const [back, label] of [[185, '150'], [128, '100'], [72, '50']]) {
+      const at = pointAt(track, apexArc - back);
+      track.boards.push({
+        x: at.x + at.px * outside * (halfWidth + 24),
+        y: at.y + at.py * outside * (halfWidth + 24),
+        ang: at.ang,
+        label,
+      });
     }
   }
-  const count = samples.length;
-  let length = 0;
-  for (let i = 0; i < count; i++) {
-    const a = samples[i];
-    const b = samples[(i + 1) % count];
-    a.d = length;
-    a.ang = Math.atan2(b.y - a.y, b.x - a.x);
-    length += Math.hypot(b.x - a.x, b.y - a.y);
-  }
-  for (let i = 0; i < count; i++) {
-    const a = samples[(i - 8 + count) % count];
-    const b = samples[(i + 8) % count];
-    let diff = b.ang - a.ang;
-    while (diff > Math.PI) diff -= Math.PI * 2;
-    while (diff < -Math.PI) diff += Math.PI * 2;
-    samples[i].curve = Math.abs(diff);
-  }
-  return { ...def, samples, count, length, step: length / count };
+  void length;
 }
 
-export const TRACKS = TRACK_DEFS.map(buildTrack);
-
-export function trackById(id) {
-  return TRACKS.find((t) => t.id === id) ?? TRACKS[0];
+// Seeded scenery: rejection-sample the field, keeping a clear margin from
+// the asphalt so the road always reads clean.
+function scatterDecor(track) {
+  const rng = makeRng(track.seed);
+  const kinds = DECOR_KINDS[track.theme];
+  const want = track.theme === 'neon' ? 46 : 64;
+  let placed = 0;
+  let guard = 0;
+  while (placed < want && guard++ < 900) {
+    const x = randRange(rng, 26, 1254);
+    const y = randRange(rng, 26, 694);
+    const near = nearestOnTrack(track, x, y, -1);
+    const clear = track.theme === 'neon' ? track.halfWidth + 30 : track.halfWidth + 22;
+    if (near.dist < clear) continue;
+    const kind = kinds[Math.floor(rng() * kinds.length)];
+    const item = {
+      kind,
+      x,
+      y,
+      s: randRange(rng, 0.7, 1.5),
+      rot: randRange(rng, 0, Math.PI * 2),
+      seed: rng(),
+    };
+    if (kind === 'signpost') item.text = NEON_SIGNS[placed % NEON_SIGNS.length];
+    if (kind === 'tower') {
+      item.w = randRange(rng, 44, 86);
+      item.h = randRange(rng, 40, 76);
+      item.sign = rng() < 0.55 ? NEON_SIGNS[Math.floor(rng() * NEON_SIGNS.length)] : null;
+    }
+    track.decor.push(item);
+    placed++;
+  }
+  // One grandstand outside the start straight on the day tracks.
+  if (track.theme === 'dunes' || track.theme === 'canyon') {
+    const at = pointAt(track, 150);
+    track.decor.push({
+      kind: 'grandstand',
+      x: at.x + at.px * (track.halfWidth + 86),
+      y: at.y + at.py * (track.halfWidth + 86),
+      s: 1, rot: at.ang, seed: 0.5,
+    });
+  }
+  // A torii gate straddles the touge start line.
+  if (track.theme === 'touge') {
+    const at = pointAt(track, 0);
+    track.decor.push({ kind: 'torii', x: at.x, y: at.y, s: 1, rot: at.ang, seed: 0.25 });
+  }
 }
 
-// Position and heading at arc distance d along the centreline.
-export function pointAt(track, d) {
+// Lamp posts hug the road on the night tracks.
+function placeLamps(track) {
+  if (track.theme !== 'touge' && track.theme !== 'neon') return;
+  const spacing = track.theme === 'touge' ? 215 : 250;
+  let side = 1;
+  for (let arc = 60; arc < track.length; arc += spacing) {
+    const at = pointAt(track, arc);
+    track.lamps.push({
+      x: at.x + at.px * side * (track.halfWidth + 15),
+      y: at.y + at.py * side * (track.halfWidth + 15),
+    });
+    side = -side;
+  }
+}
+
+// ---------------------------------------------------------------- queries
+
+// Interpolated centreline pose at an arc distance (wraps around the loop).
+// px/py is the left-hand perpendicular of travel.
+export function pointAt(track, dist) {
   const L = track.length;
-  const wrapped = ((d % L) + L) % L;
-  const f = (wrapped / L) * track.count;
-  const i = Math.floor(f) % track.count;
-  const j = (i + 1) % track.count;
-  const t = f - Math.floor(f);
-  const a = track.samples[i];
-  const b = track.samples[j];
+  let d = dist % L;
+  if (d < 0) d += L;
+  const f = d / track.step;
+  const i0 = Math.floor(f) % SAMPLES;
+  const i1 = (i0 + 1) % SAMPLES;
+  const fr = f - Math.floor(f);
+  const a = track.points[i0];
+  const b = track.points[i1];
+  const x = a.x + (b.x - a.x) * fr;
+  const y = a.y + (b.y - a.y) * fr;
+  let ang = a.ang;
+  let da = b.ang - a.ang;
+  while (da > Math.PI) da -= Math.PI * 2;
+  while (da < -Math.PI) da += Math.PI * 2;
+  ang += da * fr;
   return {
-    x: a.x + (b.x - a.x) * t,
-    y: a.y + (b.y - a.y) * t,
-    ang: a.ang,
-    curve: a.curve,
+    x, y, ang,
+    px: -Math.sin(ang),
+    py: Math.cos(ang),
+    speedFactor: a.speedFactor + (b.speedFactor - a.speedFactor) * fr,
   };
 }
 
-// Curvature (0 = straight, higher = tighter) at arc distance d.
-export function curvatureAt(track, d) {
-  const p = pointAt(track, d);
-  return p.curve;
+// Closest centreline sample to (x, y). hint >= 0 searches a window around
+// that sample (fast, for per-frame progress); hint < 0 searches everywhere.
+export function nearestOnTrack(track, x, y, hint) {
+  const pts = track.points;
+  let best = -1;
+  let bestD = Infinity;
+  const scan = (i) => {
+    const dx = x - pts[i].x;
+    const dy = y - pts[i].y;
+    const d = dx * dx + dy * dy;
+    if (d < bestD) { bestD = d; best = i; }
+  };
+  if (hint < 0) {
+    for (let i = 0; i < SAMPLES; i += 2) scan(i);
+    // refine around the coarse winner
+    const c = best;
+    for (let k = -3; k <= 3; k++) scan((c + k + SAMPLES) % SAMPLES);
+  } else {
+    for (let k = -46; k <= 46; k++) scan((hint + k + SAMPLES) % SAMPLES);
+  }
+  const p = pts[best];
+  const dx = x - p.x;
+  const dy = y - p.y;
+  const px = -Math.sin(p.ang);
+  const py = Math.cos(p.ang);
+  const lateral = dx * px + dy * py;
+  const forward = dx * Math.cos(p.ang) + dy * Math.sin(p.ang);
+  return {
+    seg: best,
+    dist: Math.sqrt(bestD),
+    lateral,
+    along: p.arc + forward,
+  };
 }
 
-// Nearest centreline sample to a world point, searching a window around
-// the hint index. Returns the float sample index and the distance.
-export function nearestIndex(track, x, y, hint) {
-  const n = track.count;
-  let best = hint;
-  let bestDist = Infinity;
-  for (let k = -60; k <= 60; k++) {
-    const i = (((hint + k) % n) + n) % n;
-    const s = track.samples[i];
-    const dist = (s.x - x) * (s.x - x) + (s.y - y) * (s.y - y);
-    if (dist < bestDist) {
-      bestDist = dist;
-      best = i;
-    }
-  }
-  const a = track.samples[best];
-  const b = track.samples[(best + 1) % n];
-  const abx = b.x - a.x;
-  const aby = b.y - a.y;
-  const len2 = abx * abx + aby * aby || 1;
-  const t = clamp(((x - a.x) * abx + (y - a.y) * aby) / len2, 0, 1);
-  return { index: best + t, dist: Math.sqrt(bestDist) };
-}
-
-// Coarse distance from a point to the centreline (for decor placement).
-export function centrelineDistance(track, x, y) {
-  let best = Infinity;
-  for (let i = 0; i < track.count; i += 5) {
-    const s = track.samples[i];
-    const dist = (s.x - x) * (s.x - x) + (s.y - y) * (s.y - y);
-    if (dist < best) best = dist;
-  }
-  return Math.sqrt(best);
-}
+export const TRACKS = LAYOUTS.map(buildTrack);

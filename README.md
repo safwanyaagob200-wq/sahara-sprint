@@ -33,6 +33,18 @@ MAKEFUN_OUTPUT_DIR=out node main.ts
 - **P** pause · **R** restart · **M** mute · **Enter** confirm
 - Touch devices get on-screen pedals and steering zones with auto-gas.
 
+## V7 — racecraft update
+
+- **Live standings tower** — every race shows all 8 cars in running order
+  with driver nicknames and live time gaps, your row highlighted.
+- **Draft / slipstream** — tuck in behind a rival and a DRAFT chip lights
+  up: a small speed bonus and faster boost charge while you hold the tow.
+- **Brake boards** — 150 / 100 / 50 distance boards stand before the big
+  corners on every track, so braking points can be learned and hit.
+- **Named rivals** — eight drivers with nicknames ("TORII", "DUSTLINE",
+  "EL RAPIDO", "SAKURA", "MIRAGE", "APEX", "CONDOR", "MONSOON") who follow
+  you through the tower, the results and the podium.
+
 ## Modes
 
 - **Quick Race** — any of the four tracks, 3 laps, 8 cars.

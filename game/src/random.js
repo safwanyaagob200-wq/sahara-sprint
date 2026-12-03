@@ -1,37 +1,28 @@
-// Sahara Sprint — deterministic randomness. A mulberry32 generator plus
-// small helpers; every decorative and staged element in the game draws
-// from a seeded generator so renders and screenshots are reproducible.
+// random.js — a tiny deterministic PRNG (mulberry32) plus math helpers.
+// Every random choice in the game flows from a seeded RNG so staged
+// screenshot scenes and AI fields are reproducible run after run.
 
 export function makeRng(seed) {
   let a = (seed >>> 0) || 1;
   return function rng() {
-    a |= 0;
-    a = (a + 0x6d2b79f5) | 0;
-    let t = Math.imul(a ^ (a >>> 15), 1 | a);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
 
-export function range(rng, lo, hi) {
+export function randRange(rng, lo, hi) {
   return lo + rng() * (hi - lo);
 }
 
-export function rangeInt(rng, lo, hi) {
-  return Math.floor(range(rng, lo, hi + 1));
+export function randInt(rng, lo, hi) {
+  return lo + Math.floor(rng() * (hi - lo + 1));
 }
 
 export function pick(rng, list) {
-  return list[Math.floor(rng() * list.length) % list.length];
-}
-
-export function shuffle(rng, list) {
-  const out = list.slice();
-  for (let i = out.length - 1; i > 0; i--) {
-    const j = Math.floor(rng() * (i + 1));
-    [out[i], out[j]] = [out[j], out[i]];
-  }
-  return out;
+  return list[Math.floor(rng() * list.length)];
 }
 
 export function clamp(v, lo, hi) {
@@ -42,16 +33,26 @@ export function lerp(a, b, t) {
   return a + (b - a) * t;
 }
 
-export function angleLerp(a, b, t) {
-  let d = (b - a) % (Math.PI * 2);
-  if (d > Math.PI) d -= Math.PI * 2;
-  if (d < -Math.PI) d += Math.PI * 2;
-  return a + d * t;
-}
-
-export function angleDiff(a, b) {
-  let d = (a - b) % (Math.PI * 2);
+// Shortest signed difference between two headings, in (-PI, PI].
+export function angleDiff(to, from) {
+  let d = (to - from) % (Math.PI * 2);
   if (d > Math.PI) d -= Math.PI * 2;
   if (d < -Math.PI) d += Math.PI * 2;
   return d;
+}
+
+export function formatTime(sec) {
+  if (!isFinite(sec) || sec == null) return '--:--.---';
+  const m = Math.floor(sec / 60);
+  const s = Math.floor(sec % 60);
+  const ms = Math.floor((sec * 1000) % 1000);
+  const mm = String(m).padStart(2, '0');
+  const ss = String(s).padStart(2, '0');
+  const mmm = String(ms).padStart(3, '0');
+  return `${mm}:${ss}.${mmm}`;
+}
+
+export function formatGap(sec) {
+  if (!isFinite(sec) || sec == null) return '—';
+  return `+${sec.toFixed(1)}`;
 }

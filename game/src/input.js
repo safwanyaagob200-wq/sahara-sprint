@@ -1,134 +1,100 @@
-// Sahara Sprint — input: keyboard, mouse and the touch control deck.
-// Touch steering is smoothed (fast engage, faster release, a gentle
-// high-speed fade) and touch races auto-gas unless the brake is held,
-// per the game's long-standing mobile behaviour.
+// input.js — keyboard and touch controls, read as one plain state object
+// the physics step consumes. Keyboard: arrows / WASD, Space boost,
+// Shift handbrake (drift), P pause, R restart, M mute, Enter confirm.
 
-import { VIEW_H, VIEW_W } from './config.js';
-import { clamp } from './random.js';
-
-export const TOUCH_BUTTONS = {
-  left: { x: 22, y: VIEW_H - 130, w: 104, h: 104, label: '◀' },
-  right: { x: 142, y: VIEW_H - 130, w: 104, h: 104, label: '▶' },
-  brake: { x: VIEW_W - 268, y: VIEW_H - 130, w: 104, h: 104, label: 'BRK' },
-  gas: { x: VIEW_W - 148, y: VIEW_H - 170, w: 126, h: 144, label: 'GAS' },
-  boost: { x: VIEW_W - 132, y: VIEW_H - 292, w: 92, h: 92, label: 'BOOST' },
-};
-
-const KEYMAP = {
-  ArrowLeft: 'left', KeyA: 'left',
-  ArrowRight: 'right', KeyD: 'right',
-  ArrowUp: 'up', KeyW: 'up',
-  ArrowDown: 'down', KeyS: 'down',
-  Space: 'boost',
-  Enter: 'confirm', KeyP: 'pause', KeyR: 'restart', KeyM: 'mute',
-  Escape: 'back',
-};
-
-export function createInput(canvas) {
-  const held = new Set();
-  const pressedQueue = [];
-  const clicks = [];
-  const touches = new Map(); // pointerId -> button name
-  let touchMode = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
-  let steerSmooth = 0;
-
-  function canvasPos(ev) {
-    const rect = canvas.getBoundingClientRect();
-    return {
-      x: ((ev.clientX - rect.left) / rect.width) * VIEW_W,
-      y: ((ev.clientY - rect.top) / rect.height) * VIEW_H,
-    };
-  }
-
-  function buttonAt(x, y) {
-    for (const [name, b] of Object.entries(TOUCH_BUTTONS)) {
-      if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return name;
-    }
-    return null;
-  }
-
-  window.addEventListener('keydown', (ev) => {
-    const name = KEYMAP[ev.code];
-    if (name) {
-      if (!held.has(name)) pressedQueue.push(name);
-      held.add(name);
-      if (['left', 'right', 'up', 'down', 'boost'].includes(name)) ev.preventDefault();
-    }
-  });
-  window.addEventListener('keyup', (ev) => {
-    const name = KEYMAP[ev.code];
-    if (name) held.delete(name);
-  });
-  window.addEventListener('blur', () => held.clear());
-
-  canvas.addEventListener('pointerdown', (ev) => {
-    const p = canvasPos(ev);
-    if (ev.pointerType === 'touch' || ev.pointerType === 'pen') {
-      touchMode = true;
-      const btn = buttonAt(p.x, p.y);
-      if (btn) {
-        touches.set(ev.pointerId, btn);
-        canvas.setPointerCapture?.(ev.pointerId);
-      } else {
-        clicks.push(p); // taps elsewhere act as confirm
-        pressedQueue.push('confirm');
-      }
-    } else {
-      clicks.push(p);
-      pressedQueue.push('confirm');
-    }
-  });
-  canvas.addEventListener('pointermove', (ev) => {
-    if (!touches.has(ev.pointerId)) return;
-    const p = canvasPos(ev);
-    const btn = buttonAt(p.x, p.y);
-    if (btn) touches.set(ev.pointerId, btn);
-    else touches.delete(ev.pointerId);
-  });
-  const release = (ev) => touches.delete(ev.pointerId);
-  canvas.addEventListener('pointerup', release);
-  canvas.addEventListener('pointercancel', release);
-
-  function touchHeld(name) {
-    for (const v of touches.values()) if (v === name) return true;
-    return false;
-  }
-
-  return {
-    get touchMode() { return touchMode; },
-    get clicks() { return clicks; },
-    // Consume one queued edge-press ('confirm', 'pause', ...), if any.
-    take(name) {
-      const i = pressedQueue.indexOf(name);
-      if (i < 0) return false;
-      pressedQueue.splice(i, 1);
-      return true;
-    },
-    takeAny() { return pressedQueue.shift() ?? null; },
-    clearPresses() { pressedQueue.length = 0; },
-    buttonHeld: touchHeld,
-    // Current control axes. In touch mode the throttle auto-gases.
-    axes(dt, speedRatio, racing) {
-      let steer = 0;
-      if (held.has('left') || touchHeld('left')) steer -= 1;
-      if (held.has('right') || touchHeld('right')) steer += 1;
-      let throttle = held.has('up') || touchHeld('gas') ? 1 : 0;
-      let brake = held.has('down') || touchHeld('brake') ? 1 : 0;
-      if (touchMode && racing && !brake) throttle = 1; // auto-gas
-      const boost = held.has('boost') || touchHeld('boost');
-
-      // Touch steering smoothing: engage 5.0/s, release 7.5/s, and a
-      // 0.15 authority fade at top speed. Keyboard steering is instant.
-      if (touchMode && !held.has('left') && !held.has('right')) {
-        const target = steer * (1 - 0.15 * clamp(speedRatio, 0, 1));
-        const rate = steer !== 0 ? 5.0 : 7.5;
-        const step = rate * dt;
-        steerSmooth += clamp(target - steerSmooth, -step, step);
-        steer = steerSmooth;
-      } else {
-        steerSmooth = steer;
-      }
-      return { steer, throttle, brake, boost };
-    },
+export function createInput() {
+  const keys = new Set();
+  const touch = { steer: 0, throttle: 0, brake: false, boost: false };
+  const state = {
+    steer: 0,
+    throttle: 0,
+    brake: false,
+    handbrake: false,
+    boost: false,
+    confirm: false,
+    pause: false,
+    restart: false,
+    muted: false,
+    anyKey: false,
+    touchMode: false,
   };
+
+  const down = (e) => {
+    const k = e.key.toLowerCase();
+    if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) {
+      e.preventDefault();
+    }
+    keys.add(k);
+    state.anyKey = true;
+    if (k === 'enter') state.confirm = true;
+    if (k === 'p') state.pause = true;
+    if (k === 'r') state.restart = true;
+    if (k === 'm') state.muted = !state.muted;
+  };
+  const up = (e) => {
+    keys.delete(e.key.toLowerCase());
+  };
+  window.addEventListener('keydown', down);
+  window.addEventListener('keyup', up);
+  window.addEventListener('blur', () => keys.clear());
+
+  const has = (...names) => names.some((n) => keys.has(n));
+
+  // Touch zones are registered by main.js once the canvas exists: left and
+  // right thirds steer, and on-screen buttons cover boost and brake.
+  function bindTouch(canvas, buttons) {
+    const setFromEvent = (e) => {
+      state.touchMode = true;
+      touch.steer = 0;
+      touch.throttle = 0;
+      touch.brake = false;
+      for (const t of e.touches) {
+        const x = t.clientX;
+        const y = t.clientY;
+        let onButton = false;
+        for (const b of buttons) {
+          if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
+            if (b.id === 'boost') touch.boost = true;
+            if (b.id === 'brake') touch.brake = true;
+            if (b.id === 'gas') touch.throttle = 1;
+            onButton = true;
+          }
+        }
+        if (!onButton) {
+          const w = window.innerWidth;
+          if (x < w * 0.38) touch.steer = -1;
+          else if (x > w * 0.62) touch.steer = 1;
+          touch.throttle = 1; // auto-gas while a steering thumb is down
+        }
+      }
+      if (e.touches.length === 0) touch.boost = false;
+    };
+    canvas.addEventListener('touchstart', setFromEvent, { passive: false });
+    canvas.addEventListener('touchmove', setFromEvent, { passive: false });
+    canvas.addEventListener('touchend', setFromEvent, { passive: false });
+    canvas.addEventListener('touchcancel', setFromEvent, { passive: false });
+  }
+
+  // Sample the live control state (call once per frame).
+  function poll() {
+    let steer = 0;
+    if (has('arrowleft', 'a')) steer -= 1;
+    if (has('arrowright', 'd')) steer += 1;
+    if (touch.steer !== 0) steer = touch.steer;
+    state.steer = steer;
+    state.throttle = has('arrowup', 'w') ? 1 : touch.throttle;
+    state.brake = has('arrowdown', 's') || touch.brake;
+    state.handbrake = has('shift');
+    state.boost = has(' ') || touch.boost;
+    return state;
+  }
+
+  // One-shot flags are consumed by the caller each frame.
+  function take(name) {
+    const v = state[name];
+    state[name] = false;
+    return v;
+  }
+
+  return { state, poll, take, bindTouch };
 }

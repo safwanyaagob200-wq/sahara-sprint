@@ -1,136 +1,133 @@
-// Sahara Sprint — the cinematic CHOOSE YOUR CAR screen: a 3×3 grid of
-// nine detailed car cards, each with a large render, class, one-line
-// description and five stat bars that genuinely drive the physics.
+// select.js — the cinematic CHOOSE YOUR CAR screen: nine cars on a 3x3
+// grid of cards, each with a big render and five stat bars (SPEED /
+// ACCEL / BRAKES / GRIP / DRIFT) whose numbers genuinely drive the
+// physics in cars.js.
 
-import { FONT, VIEW_W } from './config.js';
-import { ROSTER } from './cars.js';
-import { backdropFor, drawCar } from './render.js';
-import { trackById } from './tracks.js';
+import { CARS } from './cars.js';
+import { drawCarShape } from './render.js';
+import { VIEW_W, VIEW_H, FONT_STACK } from './config.js';
 
-export const CARD_W = 384;
-export const CARD_H = 170;
-export const GRID_X = (VIEW_W - (CARD_W * 3 + 16 * 2)) / 2;
-export const GRID_Y = 118;
-export const GRID_GAP = 16;
+const STAT_NAMES = ['SPEED', 'ACCEL', 'BRAKES', 'GRIP', 'DRIFT'];
+const CARD_W = 372;
+const CARD_H = 156;
+const GAP = 18;
+const GRID_X = (VIEW_W - (CARD_W * 3 + GAP * 2)) / 2;
+const GRID_Y = 118;
 
-const STAT_ROWS = [
-  ['SPEED', 'speed', '#ff5d4a'],
-  ['ACCEL', 'accel', '#f2b52e'],
-  ['BRAKES', 'brakes', '#39c2d7'],
-  ['GRIP', 'grip', '#7ac74f'],
-  ['DRIFT', 'drift', '#e876c8'],
-];
-
-export function cardRect(i) {
-  const col = i % 3;
-  const row = Math.floor(i / 3);
-  return {
-    x: GRID_X + col * (CARD_W + GRID_GAP),
-    y: GRID_Y + row * (CARD_H + GRID_GAP),
-    w: CARD_W,
-    h: CARD_H,
-  };
+export function createSelect() {
+  return { index: 0, t: 0 };
 }
 
-export function cardAt(x, y) {
-  for (let i = 0; i < ROSTER.length; i++) {
-    const r = cardRect(i);
-    if (x >= r.x && x <= r.x + r.w && y >= r.y && y <= r.y + r.h) return i;
-  }
-  return -1;
-}
-
-export function moveSelection(sel, dx, dy) {
-  let col = sel % 3;
-  let row = Math.floor(sel / 3);
+export function selectMove(sel, dx, dy) {
+  let col = sel.index % 3;
+  let row = Math.floor(sel.index / 3);
   col = (col + dx + 3) % 3;
   row = (row + dy + 3) % 3;
-  return row * 3 + col;
+  sel.index = row * 3 + col;
 }
 
-export function drawSelect(ctx, sel, time) {
-  ctx.drawImage(backdropFor(trackById('touge')), 0, 0);
-  ctx.fillStyle = 'rgba(5,8,14,0.72)';
-  ctx.fillRect(0, 0, VIEW_W, 720);
-
-  ctx.textAlign = 'center';
-  ctx.fillStyle = '#f5f0e6';
-  ctx.font = `800 44px ${FONT}`;
-  ctx.fillText('CHOOSE YOUR CAR', VIEW_W / 2, 66);
-  ctx.fillStyle = '#ffd76a';
-  ctx.font = `700 14px ${FONT}`;
-  ctx.fillText('NINE MACHINES · EVERY STAT IS REAL · ARROWS + ENTER OR TAP', VIEW_W / 2, 92);
-
-  ROSTER.forEach((def, i) => drawCard(ctx, def, i, i === sel, time));
-  ctx.textAlign = 'center';
-  ctx.fillStyle = 'rgba(240,244,250,0.6)';
-  ctx.font = `600 13px ${FONT}`;
-  ctx.fillText('Your pick leads the grid — the other eight fill the field against you.', VIEW_W / 2, 700);
+// Keys 1..9 jump straight to a card.
+export function selectDigit(sel, digit) {
+  if (digit >= 1 && digit <= 9) sel.index = digit - 1;
 }
 
-function drawCard(ctx, def, i, selected, time) {
-  const r = cardRect(i);
-  ctx.save();
-  ctx.fillStyle = selected ? 'rgba(24,28,40,0.95)' : 'rgba(12,15,24,0.88)';
-  ctx.beginPath();
-  ctx.roundRect(r.x, r.y, r.w, r.h, 12);
-  ctx.fill();
-  ctx.strokeStyle = selected ? '#ffd76a' : 'rgba(255,255,255,0.16)';
-  ctx.lineWidth = selected ? 3 : 1.2;
-  ctx.stroke();
-  if (selected) {
-    ctx.fillStyle = '#ffd76a';
-    ctx.beginPath();
-    ctx.roundRect(r.x + r.w - 58, r.y + 10, 48, 19, 6);
-    ctx.fill();
-    ctx.fillStyle = '#171a20';
-    ctx.font = `800 11px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.fillText('YOU', r.x + r.w - 34, r.y + 23.5);
-  }
+export function drawSelect(ctx, sel, tNow) {
+  // Backdrop: deep dusk gradient with a low sun band.
+  const grad = ctx.createLinearGradient(0, 0, 0, VIEW_H);
+  grad.addColorStop(0, '#131a33');
+  grad.addColorStop(0.62, '#2c2140');
+  grad.addColorStop(1, '#4a2c33');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
+  ctx.fillStyle = 'rgba(255, 190, 90, 0.16)';
+  ctx.fillRect(0, VIEW_H - 150, VIEW_W, 3);
 
-  // Name + class
-  ctx.textAlign = 'left';
-  ctx.fillStyle = '#f5f0e6';
-  ctx.font = `800 17.5px ${FONT}`;
-  ctx.fillText(def.name, r.x + 14, r.y + 27);
-  ctx.fillStyle = def.body;
-  ctx.font = `700 10.5px ${FONT}`;
-  ctx.fillText(`${def.cls} · No ${def.num}`, r.x + 14, r.y + 44);
+  ctx.textAlign = 'center';
+  ctx.font = `bold 40px ${FONT_STACK}`;
+  ctx.fillStyle = '#ffd94d';
+  ctx.fillText('CHOOSE YOUR CAR', VIEW_W / 2, 62);
+  ctx.font = `16px ${FONT_STACK}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.75)';
+  ctx.fillText(
+    'Nine machines, one Sahara Cup — the stats are real: they set the physics.',
+    VIEW_W / 2, 90);
 
-  // The car, big and angled
-  ctx.save();
-  ctx.translate(r.x + 96, r.y + 96);
-  ctx.rotate(-0.42 + Math.sin(time * 1.4 + i) * 0.02);
-  drawCar(ctx, { def, steeringVisual: 0.2 }, 2.9, { lit: true });
-  ctx.restore();
-
-  // Stat bars
-  const sx = r.x + 196;
-  STAT_ROWS.forEach(([label, key, color], row) => {
-    const y = r.y + 62 + row * 19;
-    const val = def.stats[key];
-    ctx.fillStyle = 'rgba(240,244,250,0.75)';
-    ctx.font = `700 10px ${FONT}`;
-    ctx.textAlign = 'left';
-    ctx.fillText(label, sx, y + 3);
-    ctx.fillStyle = 'rgba(255,255,255,0.13)';
-    ctx.beginPath();
-    ctx.roundRect(sx + 48, y - 5, 104, 9, 4);
-    ctx.fill();
-    ctx.fillStyle = color;
-    ctx.beginPath();
-    ctx.roundRect(sx + 48, y - 5, 104 * (val / 10), 9, 4);
-    ctx.fill();
-    ctx.fillStyle = '#f5f0e6';
-    ctx.font = `800 11px ${FONT}`;
-    ctx.fillText(String(val), sx + 160, y + 3.5);
+  CARS.forEach((car, i) => {
+    const col = i % 3;
+    const row = Math.floor(i / 3);
+    const x = GRID_X + col * (CARD_W + GAP);
+    const y = GRID_Y + row * (CARD_H + GAP);
+    drawCard(ctx, car, i, x, y, i === sel.index, tNow);
   });
 
-  // Description
-  ctx.fillStyle = 'rgba(240,244,250,0.66)';
-  ctx.font = `600 11px ${FONT}`;
-  ctx.textAlign = 'left';
-  ctx.fillText(def.desc, r.x + 14, r.y + r.h - 10);
+  ctx.font = `15px ${FONT_STACK}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.85)';
+  ctx.fillText(
+    '← → ↑ ↓ or 1–9 to choose · ENTER to race · the field runs 8 cars, 3 laps a leg',
+    VIEW_W / 2, GRID_Y + 3 * (CARD_H + GAP) + 26);
+}
+
+function drawCard(ctx, car, i, x, y, selected, tNow) {
+  ctx.save();
+  if (selected) {
+    ctx.shadowColor = '#ffd94d';
+    ctx.shadowBlur = 22 + Math.sin(tNow * 5) * 5;
+  }
+  ctx.fillStyle = selected ? 'rgba(30, 32, 52, 0.97)' : 'rgba(16, 18, 34, 0.88)';
+  roundRectPath(ctx, x, y, CARD_W, CARD_H, 12);
+  ctx.fill();
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = selected ? '#ffd94d' : 'rgba(255,255,255,0.18)';
+  ctx.lineWidth = selected ? 2.6 : 1.2;
+  roundRectPath(ctx, x, y, CARD_W, CARD_H, 12);
+  ctx.stroke();
   ctx.restore();
+
+  // The car itself, big, angled like a showroom shot.
+  ctx.save();
+  ctx.translate(x + 92, y + 88);
+  ctx.rotate(-0.5);
+  drawCarShape(ctx, car, i + 1, { scale: 2.7 });
+  ctx.restore();
+
+  // Name and number.
+  ctx.textAlign = 'left';
+  ctx.font = `bold 21px ${FONT_STACK}`;
+  ctx.fillStyle = selected ? '#ffd94d' : '#ffffff';
+  ctx.fillText(car.name, x + 18, y + 34);
+  ctx.font = `12px ${FONT_STACK}`;
+  ctx.fillStyle = 'rgba(255,255,255,0.55)';
+  ctx.fillText(`CAR ${i + 1} · press ${i + 1}`, x + 18, y + 53);
+
+  // Stat bars with numbers.
+  const bx = x + 178;
+  const bw = 128;
+  car.stats.forEach((v, si) => {
+    const by = y + 26 + si * 25;
+    ctx.font = `bold 10.5px ${FONT_STACK}`;
+    ctx.fillStyle = 'rgba(255,255,255,0.65)';
+    ctx.fillText(STAT_NAMES[si], bx, by + 4);
+    ctx.fillStyle = 'rgba(255,255,255,0.13)';
+    roundRectPath(ctx, bx + 52, by - 4, bw, 9, 4);
+    ctx.fill();
+    const grad = ctx.createLinearGradient(bx, 0, bx + 52 + bw, 0);
+    grad.addColorStop(0, '#ff9a3c');
+    grad.addColorStop(1, '#ffd94d');
+    ctx.fillStyle = grad;
+    roundRectPath(ctx, bx + 52, by - 4, bw * (v / 10), 9, 4);
+    ctx.fill();
+    ctx.font = `bold 12px ${FONT_STACK}`;
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(String(v), bx + 52 + bw + 9, by + 5);
+  });
+}
+
+function roundRectPath(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.arcTo(x + w, y, x + w, y + h, r);
+  ctx.arcTo(x + w, y + h, x, y + h, r);
+  ctx.arcTo(x, y + h, x, y, r);
+  ctx.arcTo(x, y, x + w, y, r);
+  ctx.closePath();
 }
