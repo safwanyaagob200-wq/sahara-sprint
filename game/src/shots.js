@@ -4,7 +4,7 @@
 // then the game renders it exactly as it renders play.
 
 import { ROSTER } from './cars.js';
-import { createChampionship, createRace, recordLeg } from './race.js';
+import { createChampionship, createRace, recordLeg, standings } from './race.js';
 import { makeRng } from './random.js';
 import { nearestIndex, pointAt, trackById } from './tracks.js';
 
@@ -62,11 +62,11 @@ export function applyShot(game, name, seed = 7) {
     game.carSel = 0;
     return;
   }
-  if (name === 'harbor') {
-    const race = packScene(game, 'harbor', trackById('harbor').length * 0.06, seed);
+  if (name === 'neon') {
+    const race = packScene(game, 'neon', trackById('neon').length * 0.1, seed);
     game.screen = 'race';
     game.race = race;
-    // Boost streaks behind the player for the night-straight drama.
+    // Boost streaks behind the player on the wet neon straight.
     for (let i = 0; i < 7; i++) game.particles.streak(race.player.x - i * 9, race.player.y + (rng() - 0.5) * 6, race.player.ang);
     return;
   }
@@ -90,12 +90,17 @@ export function applyShot(game, name, seed = 7) {
     }
     game.champ = champ;
     game.screen = 'podium';
+    const table = standings(champ);
     game.podiumData = {
       title: 'SAHARA CUP CHAMPION',
       subtitle: 'Golden Falcon takes the Golden Dunes crown',
-      topDefs: [ROSTER[0], ROSTER[1], ROSTER[4]],
+      topDefs: table.slice(0, 3).map((r) => r.def),
+      rows: table.map((r) => ({
+        id: r.def.id, color: r.def.body,
+        name: r.def.name + (r.def.id === 'falcon' ? ' (YOU)' : ''),
+        value: `${r.pts} PTS`,
+      })),
       playerId: 'falcon',
-      champRows: true,
     };
     // Confetti already in the air.
     for (let i = 0; i < 5; i++) game.particles.confetti(640, 130, rng);

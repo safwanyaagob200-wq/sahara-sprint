@@ -9,7 +9,7 @@ import { curvatureAt, nearestIndex, pointAt } from './tracks.js';
 
 export const ROSTER = [
   { id: 'falcon', name: 'GOLDEN FALCON', cls: 'GT', num: 7, body: '#f2b52e', accent: '#23262e', desc: 'The home hero. Balanced everywhere, brave anywhere.', stats: { speed: 8, accel: 7, brakes: 7, grip: 8, drift: 6 } },
-  { id: 'viper', name: 'SCARLET VIPER', cls: 'HYPERCAR', num: 3, body: '#d8342c', accent: '#f5f0e6', desc: 'Top-end fury. Arrives at corners faster than sense.', stats: { speed: 10, accel: 8, brakes: 6, grip: 6, drift: 8 } },
+  { id: 'viper', name: 'SCARLET VIPER', cls: 'HYPERCAR', num: 3, body: '#d8342c', accent: '#f5f0e6', desc: 'Top-end fury with zero fear.', stats: { speed: 10, accel: 8, brakes: 6, grip: 6, drift: 8 } },
   { id: 'runner', name: 'DUNE RUNNER', cls: 'RALLY', num: 11, body: '#eda02c', accent: '#3a2c14', desc: 'Launches like a slingshot and claws through sand.', stats: { speed: 7, accel: 9, brakes: 7, grip: 9, drift: 7 } },
   { id: 'sirocco', name: 'SIROCCO', cls: 'MUSCLE', num: 21, body: '#7a4fd0', accent: '#ffd76a', desc: 'A purple storm. Sideways is its natural state.', stats: { speed: 9, accel: 6, brakes: 5, grip: 6, drift: 9 } },
   { id: 'mirage', name: 'MIRAGE', cls: 'PROTOTYPE', num: 5, body: '#22b8a6', accent: '#0e2a26', desc: 'Laboratory precision with a turbo heartbeat.', stats: { speed: 9, accel: 9, brakes: 8, grip: 7, drift: 5 } },

@@ -52,7 +52,7 @@ window.addEventListener('pointerdown', () => sound.unlock());
 
 function currentTrackId() {
   if (game.mode === 'championship') return game.champ.legs[game.champ.legIndex];
-  return ['touge', 'dunes', 'harbor', 'canyon'][game.trackSel] ?? 'dunes';
+  return ['touge', 'dunes', 'neon', 'canyon'][game.trackSel] ?? 'dunes';
 }
 
 function startRace() {

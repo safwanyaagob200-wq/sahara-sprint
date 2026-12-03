@@ -64,7 +64,7 @@ function paintBackdrop(ctx, track) {
   ctx.globalAlpha = 1;
 
   if (track.id === 'touge') paintMountains(ctx, rng);
-  if (track.id === 'harbor') paintWater(ctx, track, rng);
+  if (track.id === 'neon') paintSkyline(ctx, rng);
   if (track.id === 'canyon') paintStrataGround(ctx, rng);
 
   paintRoad(ctx, track, rng);
@@ -114,55 +114,53 @@ function paintStrataGround(ctx, rng) {
   ctx.restore();
 }
 
-function paintWater(ctx, track, rng) {
-  // The harbour: dark water fills the corners and the bay beyond the
-  // north straight, with light glints and two boat silhouettes.
+function paintSkyline(ctx, rng) {
+  // Neon City's backdrop layer: a ring of towers around the circuit,
+  // slabs of dark glass pricked with lit windows in pink, cyan and
+  // warm white, and two big district glows on the horizon.
   ctx.save();
-  ctx.fillStyle = '#0d1b2a';
-  ctx.beginPath();
-  ctx.ellipse(120, 66, 300, 92, 0, 0, 6.29);
-  ctx.ellipse(1160, 640, 340, 110, 0, 0, 6.29);
-  ctx.ellipse(90, 660, 220, 80, 0, 0, 6.29);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(120,190,220,0.5)';
-  for (let i = 0; i < 130; i++) {
-    const x = rng() * VIEW_W;
-    const y = rng() * VIEW_H;
-    if (centrelineDistance(track, x, y) < track.roadHalf + 60) continue;
-    ctx.globalAlpha = 0.1 + rng() * 0.3;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + 6 + rng() * 16, y);
-    ctx.stroke();
+  for (const [gx, gy, color] of [[240, 60, 'rgba(255,79,216,0.10)'], [1020, 640, 'rgba(55,224,230,0.10)'], [1080, 70, 'rgba(140,90,255,0.10)']]) {
+    const g = ctx.createRadialGradient(gx, gy, 4, gx, gy, 260);
+    g.addColorStop(0, color);
+    g.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(gx - 260, gy - 260, 520, 520);
   }
-  ctx.globalAlpha = 1;
-  drawBoat(ctx, 168, 58, 1.1);
-  drawBoat(ctx, 1090, 668, -0.7);
-  ctx.restore();
-}
-
-function drawBoat(ctx, x, y, s) {
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.scale(s, s);
-  ctx.fillStyle = '#0a1420';
-  ctx.beginPath();
-  ctx.moveTo(-30, 0);
-  ctx.lineTo(30, 0);
-  ctx.lineTo(20, 9);
-  ctx.lineTo(-20, 9);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillRect(-2, -20, 3, 20);
-  ctx.beginPath();
-  ctx.moveTo(2, -19);
-  ctx.lineTo(2, -3);
-  ctx.lineTo(16, -3);
-  ctx.closePath();
-  ctx.fillStyle = 'rgba(210,225,240,0.75)';
-  ctx.fill();
-  ctx.fillStyle = '#ffd76a';
-  ctx.fillRect(-24, -4, 3, 3);
+  const winColors = ['#ffd76a', '#ff9ae2', '#9ae8ff', '#f5f0e6', '#b49aff'];
+  const tower = (x, y, w, h) => {
+    ctx.fillStyle = '#0a0d18';
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = 'rgba(120,150,200,0.20)';
+    ctx.fillRect(x, y, w, 2);
+    for (let wy = y + 7; wy < y + h - 5; wy += 9) {
+      for (let wx = x + 5; wx < x + w - 5; wx += 8) {
+        if (rng() < 0.42) continue;
+        ctx.fillStyle = winColors[Math.floor(rng() * winColors.length)];
+        ctx.globalAlpha = 0.35 + rng() * 0.6;
+        ctx.fillRect(wx, wy, 3.6, 4.6);
+      }
+    }
+    ctx.globalAlpha = 1;
+  };
+  // Top and bottom tower rows.
+  let x = -10;
+  while (x < VIEW_W) {
+    const w = 44 + rng() * 62;
+    tower(x, -6, w, 52 + rng() * 58);
+    x += w + 6 + rng() * 22;
+  }
+  x = -10;
+  while (x < VIEW_W) {
+    const w = 44 + rng() * 62;
+    const h = 52 + rng() * 58;
+    tower(x, VIEW_H - h + 6, w, h);
+    x += w + 6 + rng() * 22;
+  }
+  // Side clusters in the corners.
+  for (let i = 0; i < 5; i++) {
+    tower(-6, 120 + i * 108, 40 + rng() * 30, 84 + rng() * 30);
+    tower(VIEW_W - 34 - rng() * 30, 110 + i * 112, 40 + rng() * 30, 84 + rng() * 30);
+  }
   ctx.restore();
 }
 
@@ -243,6 +241,28 @@ function paintRoad(ctx, track, rng) {
       ctx.fillStyle = g;
       ctx.fillRect(-30, -half * 0.5, 60, half);
       ctx.restore();
+    }
+    // Neon City: long pink/cyan reflection streaks smeared down the
+    // wet asphalt by the signs and towers.
+    if (track.id === 'neon') {
+      const streakColors = ['255,79,216', '55,224,230', '180,154,255', '255,215,106'];
+      for (let i = 0; i < 64; i++) {
+        const p = pointAt(track, rng() * track.length);
+        const lat = (rng() * 2 - 1) * (half - 8);
+        const x = p.x + Math.cos(p.ang + Math.PI / 2) * lat;
+        const y = p.y + Math.sin(p.ang + Math.PI / 2) * lat;
+        ctx.save();
+        ctx.translate(x, y);
+        ctx.rotate(p.ang);
+        const c = streakColors[Math.floor(rng() * streakColors.length)];
+        const g2 = ctx.createLinearGradient(-34, 0, 34, 0);
+        g2.addColorStop(0, `rgba(${c},0)`);
+        g2.addColorStop(0.5, `rgba(${c},0.20)`);
+        g2.addColorStop(1, `rgba(${c},0)`);
+        ctx.fillStyle = g2;
+        ctx.fillRect(-34, -3.2, 68, 6.4);
+        ctx.restore();
+      }
     }
   }
 
@@ -365,7 +385,7 @@ function paintDecor(ctx, track, rng) {
   const id = track.id;
 
   // Dense tree cover everywhere the road is not.
-  const treeCount = id === 'touge' ? 300 : id === 'canyon' ? 60 : id === 'harbor' ? 46 : 120;
+  const treeCount = id === 'touge' ? 300 : id === 'canyon' ? 60 : id === 'neon' ? 52 : 120;
   for (let i = 0; i < treeCount; i++) {
     const spot = freeSpot(track, rng, 14 + rng() * 30);
     if (!spot) continue;
@@ -379,6 +399,10 @@ function paintDecor(ctx, track, rng) {
       else drawTree(ctx, spot.x, spot.y, r * 0.8, pal.tree, rng, false);
     } else if (id === 'canyon') {
       drawRock(ctx, spot.x, spot.y, r * (0.8 + rng() * 0.8), pal.rock, rng);
+    } else if (id === 'neon') {
+      // Sakura for contrast against the neon, dark street trees between.
+      if (rng() < 0.42) drawSakura(ctx, spot.x, spot.y, r, pal.sakura, rng);
+      else drawTree(ctx, spot.x, spot.y, r * 0.9, pal.tree, rng, rng() < 0.35);
     } else {
       drawTree(ctx, spot.x, spot.y, r, pal.tree, rng, rng() < 0.3);
     }
@@ -386,7 +410,7 @@ function paintDecor(ctx, track, rng) {
 
   if (id === 'touge') paintTougeDressing(ctx, track, rng);
   if (id === 'dunes') paintDunesDressing(ctx, track, rng);
-  if (id === 'harbor') paintHarborDressing(ctx, track, rng);
+  if (id === 'neon') paintNeonDressing(ctx, track, rng);
   if (id === 'canyon') paintCanyonDressing(ctx, track, rng);
 }
 
@@ -626,51 +650,103 @@ function drawTyres(ctx, x, y) {
   }
 }
 
-function paintHarborDressing(ctx, track, rng) {
-  // Container stacks, cranes and dock lamps around the circuit.
-  const boxColors = ['#b8472f', '#2f6db8', '#3f9e4d', '#c9a227', '#7a4fd0', '#2aa198'];
-  for (let i = 0; i < 9; i++) {
-    const spot = freeSpot(track, rng, 26);
+function paintNeonDressing(ctx, track, rng) {
+  // City blocks fill the infield and the outer blocks: dark slabs
+  // pricked with lit windows and the odd neon roofline.
+  const winColors = ['#ffd76a', '#ff9ae2', '#9ae8ff', '#f5f0e6'];
+  for (let i = 0; i < 12; i++) {
+    const spot = freeSpot(track, rng, 34);
     if (!spot) continue;
-    const w = 44 + rng() * 30;
-    const rows = 1 + Math.floor(rng() * 2);
-    for (let rI = 0; rI < rows; rI++) {
-      ctx.fillStyle = boxColors[Math.floor(rng() * boxColors.length)];
-      ctx.fillRect(spot.x - w / 2, spot.y - 9 + rI * 13, w, 11);
-      ctx.fillStyle = 'rgba(0,0,0,0.25)';
-      ctx.fillRect(spot.x - w / 2, spot.y - 9 + rI * 13, w, 3);
+    const w = 62 + rng() * 58;
+    const h = 40 + rng() * 44;
+    ctx.fillStyle = 'rgba(0,0,0,0.4)';
+    ctx.fillRect(spot.x - w / 2 + 3, spot.y - h / 2 + 4, w, h);
+    ctx.fillStyle = '#0a0e1c';
+    ctx.fillRect(spot.x - w / 2, spot.y - h / 2, w, h);
+    ctx.strokeStyle = rng() < 0.4 ? 'rgba(255,79,216,0.5)' : 'rgba(120,150,200,0.28)';
+    ctx.lineWidth = 1.4;
+    ctx.strokeRect(spot.x - w / 2, spot.y - h / 2, w, h);
+    for (let wy = spot.y - h / 2 + 6; wy < spot.y + h / 2 - 5; wy += 9) {
+      for (let wx = spot.x - w / 2 + 5; wx < spot.x + w / 2 - 5; wx += 8) {
+        if (rng() < 0.55) continue;
+        ctx.fillStyle = winColors[Math.floor(rng() * winColors.length)];
+        ctx.globalAlpha = 0.3 + rng() * 0.55;
+        ctx.fillRect(wx, wy, 3.4, 4.4);
+      }
+    }
+    ctx.globalAlpha = 1;
+  }
+
+  // Glowing billboards with the district's own signs, alternating pink
+  // and cyan street lamps, guardrails along the fast edges, and a
+  // start gantry in full neon.
+  const signs = [
+    ['NEON BAY', '#ff4fd8'],
+    ['ARCADE', '#37e0e6'],
+    ['RAMEN 24H', '#ffd76a'],
+    ['TURBO', '#b49aff'],
+    ['NEON BAY', '#37e0e6'],
+    ['ARCADE', '#ff4fd8'],
+  ];
+  signs.forEach(([text, color], i) => {
+    const p = pointAt(track, track.length * (0.1 + i * 0.155));
+    const s = i % 2 === 0 ? -1 : 1;
+    const x = p.x + Math.cos(p.ang + Math.PI / 2) * (track.roadHalf + 44) * s;
+    const y = p.y + Math.sin(p.ang + Math.PI / 2) * (track.roadHalf + 44) * s;
+    drawNeonSign(ctx, x, y, p.ang, text, color);
+  });
+
+  // Guardrails on both edges wherever the road runs fast and straight.
+  ctx.save();
+  ctx.strokeStyle = 'rgba(190,205,230,0.55)';
+  ctx.lineWidth = 3;
+  for (let i = 0; i < track.count; i += 2) {
+    const s = track.samples[i];
+    if (s.curve > 0.1) continue;
+    const s2 = track.samples[(i + 2) % track.count];
+    for (const sideSign of [-1, 1]) {
+      const off = track.roadHalf + 6;
+      ctx.beginPath();
+      ctx.moveTo(s.x + Math.cos(s.ang + Math.PI / 2) * off * sideSign, s.y + Math.sin(s.ang + Math.PI / 2) * off * sideSign);
+      ctx.lineTo(s2.x + Math.cos(s2.ang + Math.PI / 2) * off * sideSign, s2.y + Math.sin(s2.ang + Math.PI / 2) * off * sideSign);
+      ctx.stroke();
     }
   }
-  drawCrane(ctx, 1180, 120);
-  drawCrane(ctx, 96, 610);
-  for (let d = 120; d < track.length; d += 210) {
+  ctx.restore();
+
+  // Street lamps alternating neon pink and cyan.
+  for (let d = 90; d < track.length; d += 175) {
     const p = pointAt(track, d);
-    const s = (Math.floor(d / 210) % 2 === 0) ? 1 : -1;
+    const k = Math.floor(d / 175);
+    const s = k % 2 === 0 ? 1 : -1;
     drawLamp(ctx,
       p.x + Math.cos(p.ang + Math.PI / 2) * (track.roadHalf + 13) * s,
       p.y + Math.sin(p.ang + Math.PI / 2) * (track.roadHalf + 13) * s,
-      '#aee6ff');
+      k % 2 === 0 ? '#ff9ae2' : '#9ae8ff');
   }
-  const s = pointAt(track, 0);
-  drawGantry(ctx, s.x, s.y, s.ang, track.roadHalf, 'HARBOR LIGHTS');
+  const s0 = pointAt(track, 0);
+  drawGantry(ctx, s0.x, s0.y, s0.ang, track.roadHalf, 'NEON CITY');
 }
 
-function drawCrane(ctx, x, y) {
+function drawNeonSign(ctx, x, y, ang, text, color) {
   ctx.save();
-  ctx.strokeStyle = '#0e141d';
-  ctx.lineWidth = 7;
-  ctx.beginPath();
-  ctx.moveTo(x, y + 60);
-  ctx.lineTo(x, y - 60);
-  ctx.lineTo(x + 74, y - 60);
-  ctx.stroke();
+  ctx.translate(x, y);
+  ctx.rotate(ang);
+  // Glow pool spilling toward the street.
+  const g = ctx.createRadialGradient(0, 0, 2, 0, 0, 52);
+  g.addColorStop(0, color + '55');
+  g.addColorStop(1, color + '00');
+  ctx.fillStyle = g;
+  ctx.fillRect(-52, -52, 104, 104);
+  ctx.fillStyle = '#0a0d18';
+  ctx.fillRect(-46, -16, 92, 32);
+  ctx.strokeStyle = color;
   ctx.lineWidth = 2.4;
-  ctx.beginPath();
-  ctx.moveTo(x + 58, y - 60);
-  ctx.lineTo(x + 58, y - 26);
-  ctx.stroke();
-  ctx.fillStyle = '#0e141d';
-  ctx.fillRect(x + 48, y - 26, 20, 13);
+  ctx.strokeRect(-46, -16, 92, 32);
+  ctx.fillStyle = color;
+  ctx.font = '800 14px "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText(text, 0, 5);
   ctx.restore();
 }
 

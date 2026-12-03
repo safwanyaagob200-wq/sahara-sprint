@@ -10,7 +10,7 @@ export const RACE_LAPS = 3;
 export const FIELD_SIZE = 8; // cars on track in a race
 export const PLAYER_GRID_SLOT = 3; // 0-based grid slot for the player
 
-export const CHAMPIONSHIP_ORDER = ['dunes', 'harbor', 'canyon', 'touge'];
+export const CHAMPIONSHIP_ORDER = ['dunes', 'canyon', 'touge', 'neon'];
 export const POINTS_TABLE = [15, 12, 10, 8, 6, 5, 4, 3];
 
 export const BOOST_MAX = 100;

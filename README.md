@@ -8,7 +8,7 @@ A top-down circuit racing game for the desktop browser, built for the
 [make.fun best-racing-game bounty](https://make.fun/bounty/best-racing-game-20261202-2000).
 Pick one of nine cars, race eight-car fields across four lush, hand-painted
 circuits — a rainy Japanese touge under a torii gate, the Golden Dunes home
-circuit, a neon harbour at night and a red-rock canyon — drift to charge your
+circuit, a neon city at night and a red-rock canyon — drift to charge your
 boost, and chase the Sahara Cup.
 
 ## Play
