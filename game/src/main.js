@@ -5,7 +5,7 @@
 // and the loop only re-renders it.
 
 import { FIXED_DT } from './config.js';
-import { initInput, updateInput } from './input.js';
+import { debugSetTouch, debugTouchHold, initInput } from './input.js';
 import { createSession } from './race.js';
 import { drawScene } from './render.js';
 import { initRain } from './particles.js';
@@ -22,6 +22,7 @@ initRain(seedFromString('midnight'));
 const session = createSession();
 window.__game = session.debug;
 window.__session = session;
+window.__input = { debugSetTouch, debugTouchHold };
 
 window.addEventListener('keydown', (e) => {
   if (e.code === 'KeyM') {
@@ -43,7 +44,6 @@ function frame(now) {
   acc += dt;
   if (!session.debugHold) {
     while (acc >= FIXED_DT) {
-      updateInput(FIXED_DT);
       session.update(FIXED_DT);
       acc -= FIXED_DT;
     }

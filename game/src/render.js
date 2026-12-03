@@ -368,20 +368,20 @@ function paintRoad(ctx, track) {
     ctx.save();
     ctx.globalCompositeOperation = 'lighter';
     const srng = mulberry32(seedFromString('midnight:sheen'));
-    for (let i = 0; i < 46; i++) {
+    for (let i = 0; i < 64; i++) {
       const arc = range(srng, 0, track.length);
       const p = pointAt(track, arc);
       const lat = range(srng, -ROAD_HALF * 0.6, ROAD_HALF * 0.6);
       const len = range(srng, 30, 90);
       const g = ctx.createLinearGradient(p.x, p.y, p.x + Math.cos(p.ang) * len, p.y + Math.sin(p.ang) * len);
       g.addColorStop(0, 'rgba(150, 200, 255, 0)');
-      g.addColorStop(0.5, 'rgba(150, 200, 255, 0.13)');
+      g.addColorStop(0.5, 'rgba(150, 200, 255, 0.24)');
       g.addColorStop(1, 'rgba(150, 200, 255, 0)');
       ctx.fillStyle = g;
       ctx.save();
       ctx.translate(p.x + p.nx * lat, p.y + p.ny * lat);
       ctx.rotate(p.ang);
-      ctx.fillRect(0, -3, len, 6);
+      ctx.fillRect(0, -5, len, 10);
       ctx.restore();
     }
     for (const lamp of track.decor.lamps) {
@@ -426,8 +426,9 @@ function paintFurniture(ctx, track) {
   ctx.fillRect(-7, -ROAD_HALF - 18, 14, ROAD_HALF * 2 + 36);
   ctx.fillStyle = '#ffc21f';
   ctx.save();
-  ctx.translate(0, 0);
-  ctx.rotate(Math.PI / 2);
+  // The banner reads along the bar; flip it when the start straight points
+  // left, so the text is never upside down.
+  ctx.rotate(Math.cos(p.ang + Math.PI / 2) < 0 ? -Math.PI / 2 : Math.PI / 2);
   ctx.font = `15px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
@@ -468,7 +469,7 @@ function paintFurniture(ctx, track) {
         const bp = pointAt(track, 130 + k * 130);
         ctx.save();
         ctx.translate(bp.x + bp.nx * (ROAD_HALF + 24) * s, bp.y + bp.ny * (ROAD_HALF + 24) * s);
-        ctx.rotate(bp.ang);
+        ctx.rotate(Math.cos(bp.ang) < 0 ? bp.ang + Math.PI : bp.ang);
         ctx.fillStyle = '#20242e';
         ctx.fillRect(-52, -11, 104, 22);
         ctx.fillStyle = '#ffc21f';

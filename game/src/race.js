@@ -7,7 +7,7 @@
 import { FIELD, LAPS, PLAYER_GRID_SLOT, POINTS } from './config.js';
 import { ROSTER, aiControl, makeCar, placeOnGrid, resolveCollisions, rubberBand, stepCar } from './cars.js';
 import { buildTracks } from './tracks.js';
-import { consumeClick, gameControl, press } from './input.js';
+import { consumeClick, gameControl, press, updateInput } from './input.js';
 import { initRain, resetParticles, spawnConfetti, updateParticles } from './particles.js';
 import { liveRng, mulberry32, seedFromString, shuffle } from './random.js';
 import { countBeep, engineUpdate, finishJingle, lapJingle, menuConfirm, menuMove } from './sound.js';
@@ -308,6 +308,7 @@ export function createSession() {
 
   function update(dt) {
     S.time += dt;
+    updateInput(dt);
     const click = consumeClick();
     switch (S.screen) {
       case 'title':

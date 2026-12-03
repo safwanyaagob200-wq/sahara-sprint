@@ -29,7 +29,7 @@ function stageRace(S, frac, rng) {
   S.phase = 'run';
   S.raceTime = 34.5;
   S.cars.forEach((car, i) => {
-    const prog = L * (1 + frac) - i * 30 - (i % 3) * 16;
+    const prog = L * (1 + frac) - i * 54 - (i % 2) * 18;
     const p = pointAt(track, prog);
     const lat = latPattern[i % latPattern.length];
     car.x = p.x + p.nx * lat;
@@ -51,7 +51,7 @@ function stageRace(S, frac, rng) {
     car.bestLap = 30.6;
   });
   S.autopilot = true;
-  for (let k = 0; k < 110; k++) S.update(FIXED_DT);
+  for (let k = 0; k < 75; k++) S.update(FIXED_DT);
   S.debugHold = true;
 }
 
@@ -65,10 +65,10 @@ export function setupShot(S, shot) {
     S.debugHold = true;
   } else if (shot.kind === 'monsoon') {
     S.debug.start('quick', 3, 0);
-    stageRace(S, 0.34, rng);
+    stageRace(S, 0.08, rng);
   } else if (shot.kind === 'battle') {
     S.debug.start('quick', 0, 0);
-    stageRace(S, 0.55, rng);
+    stageRace(S, 0.28, rng);
   } else if (shot.kind === 'podium') {
     S.mode = 'champ';
     S.carIdx = 0;
@@ -92,8 +92,8 @@ export function setupShot(S, shot) {
       final: true,
     };
     S.screen = 'podium';
-    spawnConfetti(rng, 170);
-    for (let k = 0; k < 55; k++) updateParticles(FIXED_DT);
+    spawnConfetti(rng, 240);
+    for (let k = 0; k < 85; k++) updateParticles(FIXED_DT);
     S.debugHold = true;
   }
   window.__shotReady = true;

@@ -58,7 +58,7 @@ export function spawnSpray(x, y, backAngle, rng, big = 1) {
     push({
       type: 'spray', space: 'world', x, y,
       vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
-      life: 0, max: range(rng, 0.3, 0.55), size: range(rng, 2, 4.4), rot: 0, vr: 0,
+      life: 0, max: range(rng, 0.3, 0.55), size: range(rng, 2.6, 5.6), rot: 0, vr: 0,
     });
   }
 }
@@ -190,7 +190,7 @@ export function drawWorldParticles(ctx) {
       ctx.restore();
     } else if (p.type === 'spray') {
       ctx.save();
-      ctx.globalAlpha = 0.75 * f;
+      ctx.globalAlpha = 0.88 * f;
       ctx.fillStyle = '#cfe8ff';
       ctx.beginPath();
       ctx.arc(p.x, p.y, p.size, 0, 6.29);
