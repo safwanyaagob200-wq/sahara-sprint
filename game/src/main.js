@@ -7,6 +7,7 @@ import { FIXED_DT, VIEW_H, VIEW_W } from './config.js';
 import { aiControl, carById } from './cars.js';
 import { createInput } from './input.js';
 import { Particles, makeRain, makeSkidLayer } from './particles.js';
+import { clamp } from './random.js';
 import {
   createChampionship, createRace, fmtTime, ghostPose, positions, recordLeg, standings, updateRace,
 } from './race.js';

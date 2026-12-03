@@ -172,8 +172,9 @@ export function updateRace(race, playerCtrl, dt, sound) {
   }
   race.prevProgs.set(p, p.prog);
 
-  // Player lap bookkeeping.
-  if (p.lap !== playerLapBefore && !p.finished) {
+  // Player lap bookkeeping (the finishing crossing counts too — it is
+  // the final lap's time).
+  if (p.lap !== playerLapBefore) {
     const lapTime = race.time - race.lapStart;
     race.lapTimes.push(lapTime);
     race.lapStart = race.time;
