@@ -1,73 +1,58 @@
-// main.js — boot and the frame loop. One job: wire canvas, input, sound
-// and race together, step the physics at a fixed 120 Hz (accumulated from
-// real frame time), and draw every frame. It also reads the URL: ?shot=
-// stages a screenshot scene, and ?test=1 exposes window.__game plus an
-// optional &ts= time scale and &autopilot=1 for the headless test driver.
+// main.js — boot and the frame loop. Creates the canvas context, the
+// game state, input and sound, then runs the simulation in fixed
+// 1/60 s steps (accumulated from rAF timestamps) and draws every
+// frame. When the URL carries ?shot=<scene>, the staged scene is set
+// up instead and frozen once rendered, and window.__shotReady is set
+// so the screenshot harness knows the frame is final.
+//
+// window.__sahara exposes the live game for the local test driver.
 
-import { STEP } from './config.js';
-import { createInput } from './input.js';
-import { SoundFX } from './sound.js';
-import { Race } from './race.js';
-import { drawScene } from './render.js';
-import { createCars } from './cars.js';
-import { setupShot } from './shots.js';
+import { FIXED_DT, VIEW_H, VIEW_W } from './config.js';
+import { createInput, updateInput } from './input.js';
+import { createGame, updateGame } from './race.js';
+import { drawGame } from './render.js';
+import { setupShot, shotFromUrl } from './shots.js';
+import { createSound } from './sound.js';
 
 const canvas = document.getElementById('game');
+canvas.width = VIEW_W;
+canvas.height = VIEW_H;
 const ctx = canvas.getContext('2d');
-const params = new URLSearchParams(location.search);
 
+const game = createGame();
 const input = createInput(canvas);
-const sound = new SoundFX();
-const race = new Race(input, sound);
+const sound = createSound();
 
-// Browsers only let audio start after a gesture; arm it on the first one.
-const armAudio = () => { sound.ensure(); };
-window.addEventListener('keydown', armAudio, { once: true });
-window.addEventListener('pointerdown', armAudio, { once: true });
+window.__sahara = { game, input, sound };
 
-const shot = params.get('shot');
+const shot = shotFromUrl();
 if (shot) {
-  setupShot(race, shot, Number(params.get('seed') ?? 7) || 7);
-} else {
-  // The title screen floats over a gridded field on Golden Dunes.
-  race.cars = createCars(race.track);
-  race.order = [...race.cars];
-}
-
-const testMode = params.get('test') === '1';
-let timeScale = 1;
-if (testMode) {
-  timeScale = Math.max(1, Math.min(5, Number(params.get('ts') ?? 1) || 1));
-  if (params.get('autopilot') === '1') race.autopilot = true;
-  window.__game = {
-    race,
-    state: () => race.debugState(),
-    startQuick: (i) => race.startQuick(i),
-    startChampionship: () => race.startChampionship(),
-    startTimeTrial: (i) => race.startTimeTrial(i),
-    setAutopilot: (b) => { race.autopilot = !!b; },
-    press: (code) => {
-      window.dispatchEvent(new KeyboardEvent('keydown', { code }));
-      window.dispatchEvent(new KeyboardEvent('keyup', { code }));
-    },
+  setupShot(game, shot.name, shot.seed);
+  // Draw a few frames so gradients and the track layer settle, then
+  // flag readiness; keep redrawing the same frozen scene.
+  let frames = 0;
+  const drawFrozen = () => {
+    drawGame(ctx, game, input);
+    frames += 1;
+    if (frames >= 3) window.__shotReady = true;
+    requestAnimationFrame(drawFrozen);
   };
-}
-
-let last = performance.now();
-let acc = 0;
-function frame(nowMs) {
-  const dtReal = Math.min(0.1, (nowMs - last) / 1000);
-  last = nowMs;
-  if (!shot) {
-    acc += dtReal * timeScale;
-    let guard = 0;
-    while (acc >= STEP && guard++ < 80) {
-      race.update(STEP);
-      acc -= STEP;
+  requestAnimationFrame(drawFrozen);
+} else {
+  let last = performance.now();
+  let acc = 0;
+  const frame = (now) => {
+    const delta = Math.min(0.25, (now - last) / 1000);
+    last = now;
+    acc += delta;
+    while (acc >= FIXED_DT) {
+      const speed = game.player ? game.player.vf : 0;
+      updateInput(input, FIXED_DT, speed);
+      updateGame(game, input, sound, FIXED_DT);
+      acc -= FIXED_DT;
     }
-    if (guard >= 80) acc = 0;
-  }
-  drawScene(ctx, race, input, nowMs / 1000);
+    drawGame(ctx, game, input);
+    requestAnimationFrame(frame);
+  };
   requestAnimationFrame(frame);
 }
-requestAnimationFrame(frame);

@@ -1,106 +1,177 @@
-// input.js — keyboard and touch, unified. One job: turn fingers and keys
-// into a steering value, gas/brake booleans, menu clicks and one-shot key
-// presses. Touch steering is smoothed here (fast engage, faster release,
-// faded at speed) and touch players get auto-gas from the race module.
+// input.js — one unified input object for the whole game, fed by the
+// keyboard (arrows / WASD) and by on-screen touch buttons.
+//
+// Shape:
+//   throttle, brake   0..1 analogue-ish values
+//   steer             -1..1, smoothed (fast on keys, gentler on touch)
+//   steerTarget       what the driver is asking for right now
+//   confirm, back     edge-triggered menu keys (Enter/Space, Esc)
+//   pauseKey, restartKey, muteKey   edge-triggered one-shot flags
+//   anyKey            true on the step a key was pressed
+//   touchMode         becomes true after the first touch, stays true
+//   buttons           live touch button states by id
+//
+// Edge-triggered flags are consumed by the game each fixed step via
+// takeFlags(). Menu navigation uses the same steer/throttle axes.
 
-import { W, H, TOUCH } from './config.js';
+import { TOUCH, VIEW_H, VIEW_W } from './config.js';
+import { clamp } from './random.js';
 
-const STEER_KEYS_L = ['ArrowLeft', 'KeyA'];
-const STEER_KEYS_R = ['ArrowRight', 'KeyD'];
-const GAS_KEYS = ['ArrowUp', 'KeyW'];
-const BRAKE_KEYS = ['ArrowDown', 'KeyS'];
+const KEYMAP = {
+  ArrowUp: 'up', KeyW: 'up',
+  ArrowDown: 'down', KeyS: 'down',
+  ArrowLeft: 'left', KeyA: 'left',
+  ArrowRight: 'right', KeyD: 'right',
+  Enter: 'confirm', Space: 'confirm',
+  Escape: 'back',
+  KeyP: 'pause', KeyR: 'restart', KeyM: 'mute',
+};
 
-// Canvas-space rectangles for the touch controls: steering in the bottom
-// corners, pedals stacked just above them.
-export function touchZones() {
-  const m = TOUCH.margin, b = TOUCH.btn;
-  return [
-    { id: 'left', x: m, y: H - m - b, w: b, h: b, label: '◀' },
-    { id: 'right', x: W - m - b, y: H - m - b, w: b, h: b, label: '▶' },
-    { id: 'brake', x: m, y: H - m - b - 14 - TOUCH.pedalH, w: TOUCH.pedalW, h: TOUCH.pedalH, label: 'BRK' },
-    { id: 'gas', x: W - m - TOUCH.pedalW, y: H - m - b - 14 - TOUCH.pedalH, w: TOUCH.pedalW, h: TOUCH.pedalH, label: 'GAS' },
-  ];
-}
+// Touch button layout: steering in the bottom-left corner pair,
+// pedals in the bottom-right. Rects are in stage coordinates.
+export const TOUCH_BUTTONS = [
+  { id: 'left', label: '◀', x: 18, y: VIEW_H - TOUCH.buttonSize - 18 },
+  { id: 'right', label: '▶', x: 18 + TOUCH.buttonSize + 14, y: VIEW_H - TOUCH.buttonSize - 18 },
+  { id: 'brake', label: 'BRK', x: VIEW_W - TOUCH.buttonSize * 2 - 32, y: VIEW_H - TOUCH.buttonSize - 18 },
+  { id: 'gas', label: 'GAS', x: VIEW_W - TOUCH.buttonSize - 18, y: VIEW_H - TOUCH.buttonSize - 18 },
+];
 
 export function createInput(canvas) {
-  const keys = new Set();
-  const pressed = [];
-  const clicks = [];
-  const zonePointers = new Map(); // pointerId -> zone id
-  let touchMode = false;
-  let steerTouch = 0;              // smoothed touch steering, -1..1
-
-  const toCanvas = (e) => {
-    const r = canvas.getBoundingClientRect();
-    return { x: (e.clientX - r.left) * (W / r.width), y: (e.clientY - r.top) * (H / r.height) };
+  const input = {
+    throttle: 0,
+    brake: 0,
+    steer: 0,
+    steerTarget: 0,
+    touchMode: false,
+    buttons: { left: false, right: false, gas: false, brake: false },
+    _held: new Set(),
+    _flags: { confirm: false, back: false, pause: false, restart: false, mute: false, any: false },
+    _digit: 0,
   };
-  const zoneAt = (x, y) => touchZones().find((z) => x >= z.x && x <= z.x + z.w && y >= z.y && y <= z.y + z.h) ?? null;
 
   window.addEventListener('keydown', (e) => {
-    if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Space'].includes(e.code)) e.preventDefault();
-    if (!e.repeat) pressed.push(e.code);
-    keys.add(e.code);
-  });
-  window.addEventListener('keyup', (e) => keys.delete(e.code));
-  window.addEventListener('blur', () => keys.clear());
-
-  canvas.addEventListener('pointerdown', (e) => {
-    const p = toCanvas(e);
-    clicks.push(p);
-    if (e.pointerType === 'touch' || e.pointerType === 'pen') touchMode = true;
-    const z = zoneAt(p.x, p.y);
-    if (z && touchMode) {
-      zonePointers.set(e.pointerId, z.id);
-      canvas.setPointerCapture?.(e.pointerId);
+    const name = KEYMAP[e.code];
+    if (name) {
+      input._held.add(name);
+      if (name === 'confirm') input._flags.confirm = true;
+      if (name === 'back') input._flags.back = true;
+      if (name === 'pause') input._flags.pause = true;
+      if (name === 'restart') input._flags.restart = true;
+      if (name === 'mute') input._flags.mute = true;
+      if (['up', 'down', 'left', 'right'].includes(name)) e.preventDefault();
     }
+    if (/^Digit[1-9]$/.test(e.code)) input._digit = Number(e.code.slice(5));
+    input._flags.any = true;
   });
-  const release = (e) => zonePointers.delete(e.pointerId);
+  window.addEventListener('keyup', (e) => {
+    const name = KEYMAP[e.code];
+    if (name) input._held.delete(name);
+  });
+  window.addEventListener('blur', () => input._held.clear());
+
+  // Pointer events drive the touch buttons. Coordinates are mapped
+  // from client space into the 1280x720 stage space.
+  const pointers = new Map();
+  const toStage = (e) => {
+    const r = canvas.getBoundingClientRect();
+    return {
+      x: ((e.clientX - r.left) / r.width) * VIEW_W,
+      y: ((e.clientY - r.top) / r.height) * VIEW_H,
+    };
+  };
+  const buttonAt = (x, y) => {
+    for (const b of TOUCH_BUTTONS) {
+      if (x >= b.x && x <= b.x + TOUCH.buttonSize && y >= b.y && y <= b.y + TOUCH.buttonSize) return b.id;
+    }
+    return null;
+  };
+  const refreshButtons = () => {
+    for (const id of Object.keys(input.buttons)) input.buttons[id] = false;
+    for (const id of pointers.values()) if (id) input.buttons[id] = true;
+  };
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch' || e.pointerType === 'pen') input.touchMode = true;
+    const p = toStage(e);
+    pointers.set(e.pointerId, buttonAt(p.x, p.y));
+    if (!pointers.get(e.pointerId)) input._flags.confirm = true; // tap = confirm
+    input._flags.any = true;
+    refreshButtons();
+  });
+  canvas.addEventListener('pointermove', (e) => {
+    if (!pointers.has(e.pointerId)) return;
+    const p = toStage(e);
+    pointers.set(e.pointerId, buttonAt(p.x, p.y));
+    refreshButtons();
+  });
+  const release = (e) => {
+    pointers.delete(e.pointerId);
+    refreshButtons();
+  };
   canvas.addEventListener('pointerup', release);
   canvas.addEventListener('pointercancel', release);
-  canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
-  const held = (list) => list.some((c) => keys.has(c));
-  const zoneHeld = (id) => [...zonePointers.values()].includes(id);
+  return input;
+}
 
-  return {
-    isTouchMode: () => touchMode,
-    keyGas: () => held(GAS_KEYS),
-    keyBrake: () => held(BRAKE_KEYS),
-    touchGas: () => zoneHeld('gas'),
-    touchBrake: () => zoneHeld('brake'),
-    zoneHeld,
+// Advance the smoothed axes by one fixed step. playerSpeed is the
+// player's current forward speed, used for the touch high-speed fade.
+export function updateInput(input, dt, playerSpeed) {
+  const held = input._held;
+  let steerTarget = 0;
+  let throttle = 0;
+  let brake = 0;
+  if (held.has('left')) steerTarget -= 1;
+  if (held.has('right')) steerTarget += 1;
+  if (held.has('up')) throttle = 1;
+  if (held.has('down')) brake = 1;
 
-    // One-shot key presses since the last call (menus, pause, mute).
-    consumePressed() {
-      const out = pressed.slice();
-      pressed.length = 0;
-      return out;
-    },
-    // Pointer taps since the last call, in canvas coordinates (menus).
-    consumeClicks() {
-      const out = clicks.slice();
-      clicks.length = 0;
-      return out;
-    },
+  if (input.touchMode) {
+    if (input.buttons.left) steerTarget -= 1;
+    if (input.buttons.right) steerTarget += 1;
+    if (input.buttons.gas) throttle = 1;
+    if (input.buttons.brake) brake = 1;
+    // Auto-gas: a touch driver is always on the throttle unless braking.
+    if (brake === 0) throttle = 1;
+  }
+  input.steerTarget = clamp(steerTarget, -1, 1);
+  input.throttle = throttle;
+  input.brake = brake;
 
-    // The player's steering for this frame. Keyboard is instant; touch is
-    // wound on at steerEngage/s and released at steerRelease/s, then faded
-    // a touch at top speed so thumbs don't spin the car.
-    playerSteer(dt, speedFrac) {
-      const kb = (held(STEER_KEYS_R) ? 1 : 0) - (held(STEER_KEYS_L) ? 1 : 0);
-      if (kb !== 0) {
-        steerTouch = kb;
-        return kb;
-      }
-      const target = (zoneHeld('right') ? 1 : 0) - (zoneHeld('left') ? 1 : 0);
-      if (target !== 0) {
-        const step = TOUCH.steerEngage * dt;
-        steerTouch += Math.max(-step, Math.min(step, target - steerTouch));
-      } else {
-        const step = TOUCH.steerRelease * dt;
-        steerTouch -= Math.max(-step, Math.min(step, steerTouch));
-      }
-      return steerTouch * (1 - TOUCH.speedFade * Math.min(1, Math.abs(speedFrac)));
-    },
-  };
+  // Steering smoothing: keyboard snaps quickly; touch ramps with the
+  // tuned engage/release rates and a gentle high-speed fade.
+  if (input.touchMode) {
+    const target = input.steerTarget;
+    const rate = target !== 0 && Math.sign(target) !== Math.sign(input.steer) ? TOUCH.steerEngage
+      : target !== 0 ? TOUCH.steerEngage : TOUCH.steerRelease;
+    const step = rate * dt;
+    if (input.steer < target) input.steer = Math.min(target, input.steer + step);
+    else if (input.steer > target) input.steer = Math.max(target, input.steer - step);
+    const fade = 1 - TOUCH.highSpeedFade * clamp(Math.abs(playerSpeed) / 310, 0, 1);
+    input.steer *= 1; // keep raw steer; fade applied below via effectiveSteer
+    input.effectiveSteer = input.steer * fade;
+  } else {
+    const step = 11 * dt;
+    if (input.steer < input.steerTarget) input.steer = Math.min(input.steerTarget, input.steer + step);
+    else if (input.steer > input.steerTarget) input.steer = Math.max(input.steerTarget, input.steer - step);
+    input.effectiveSteer = input.steer;
+  }
+}
+
+// Menu navigation helpers: the axes double as menu controls.
+export function menuMove(input) {
+  // Returns -1, 0 or +1 when a fresh directional press lands this step.
+  return 0; // menus poll steer/throttle edges in race.js via _menuLatch
+}
+
+// Consume the edge-triggered flags (and the digit key) for this step.
+export function takeFlags(input) {
+  const f = { ...input._flags, digit: input._digit };
+  input._flags.confirm = false;
+  input._flags.back = false;
+  input._flags.pause = false;
+  input._flags.restart = false;
+  input._flags.mute = false;
+  input._flags.any = false;
+  input._digit = 0;
+  return f;
 }

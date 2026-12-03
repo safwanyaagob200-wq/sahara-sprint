@@ -1,9 +1,10 @@
-// Sahara Sprint — a tiny static file server for local play (Node 22,
-// standard library only). `node serve.ts` serves game/ at
-// http://localhost:8080 (pass --port N for another port). Paths are pinned
-// inside game/: anything that tries to climb out is refused.
+// serve.ts — a tiny local static server for game/, so the entry can
+// be played and screenshotted without any build step:
+//   node serve.ts [--port 8080]   →   http://localhost:8080
+// Node 22 standard library only. It serves files from game/ with the
+// MIME types a browser game needs and refuses paths outside game/.
 
-import { createReadStream, existsSync, statSync } from 'node:fs';
+import { createReadStream, statSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -28,25 +29,41 @@ const MIME: Record<string, string> = {
   '.webp': 'image/webp',
   '.svg': 'image/svg+xml',
   '.ico': 'image/x-icon',
+  '.txt': 'text/plain; charset=utf-8',
 };
 
 const server = createServer((req, res) => {
   const url = new URL(req.url ?? '/', 'http://localhost');
-  let rel = decodeURIComponent(url.pathname);
-  if (rel.endsWith('/')) rel += 'index.html';
-  const path = resolve(join(root, normalize(rel)));
-  if (path !== root && !path.startsWith(root + sep)) {
+  let pathname: string;
+  try {
+    pathname = decodeURIComponent(url.pathname);
+  } catch {
+    res.writeHead(400).end('bad request');
+    return;
+  }
+  if (pathname.endsWith('/')) pathname += 'index.html';
+  const file = resolve(join(root, normalize(pathname)));
+  if (file !== root && !file.startsWith(root + sep)) {
     res.writeHead(403).end('forbidden');
     return;
   }
-  if (!existsSync(path) || !statSync(path).isFile()) {
+  let size: number;
+  try {
+    const stats = statSync(file);
+    if (!stats.isFile()) throw new Error('not a file');
+    size = stats.size;
+  } catch {
     res.writeHead(404).end('not found');
     return;
   }
-  res.writeHead(200, { 'content-type': MIME[extname(path).toLowerCase()] ?? 'application/octet-stream' });
-  createReadStream(path).pipe(res);
+  res.writeHead(200, {
+    'content-type': MIME[extname(file).toLowerCase()] ?? 'application/octet-stream',
+    'content-length': size,
+    'cache-control': 'no-store',
+  });
+  createReadStream(file).pipe(res);
 });
 
-server.listen(port, () => {
-  console.log(`Sahara Sprint: serving game/ at http://localhost:${port}`);
+server.listen(port, '127.0.0.1', () => {
+  console.log(`Sahara Sprint is on http://localhost:${port}`);
 });

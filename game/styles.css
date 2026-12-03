@@ -1,25 +1,24 @@
-/* Sahara Sprint — page chrome. The game itself is drawn entirely on the
-   canvas; this only centres it on a dune-dark page and keeps touch input
-   from scrolling or zooming the stage. */
+/* Sahara Sprint — page shell. The game itself is one 1280x720 canvas,
+   scaled to fit the window while keeping its 16:9 shape. */
 
-html, body {
-  margin: 0;
-  padding: 0;
-  background: #17100a;
-  min-height: 100%;
+* {
+  box-sizing: border-box;
 }
 
+html,
 body {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 100vh;
-  font-family: Verdana, Geneva, Tahoma, sans-serif;
+  margin: 0;
+  padding: 0;
+  height: 100%;
+  background: #17110a radial-gradient(120% 90% at 50% 0%, #2b1f10 0%, #17110a 60%);
+  overflow: hidden;
 }
 
 #stage {
-  line-height: 0;
-  box-shadow: 0 0 60px rgba(0, 0, 0, 0.8);
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
 }
 
 canvas#game {
@@ -27,7 +26,8 @@ canvas#game {
   height: auto;
   aspect-ratio: 16 / 9;
   display: block;
-  background: #c9a15f;
+  border-radius: 6px;
+  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(255, 210, 110, 0.14);
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
