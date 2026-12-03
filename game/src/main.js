@@ -1,72 +1,73 @@
-// Sahara Sprint — boot and the frame loop. Wires canvas, sound, input, the
-// game state machine and the renderer together; also owns the mute key and
-// the ?shot= screenshot mode (one composed frame, then window.__ready).
+// main.js — boot and the frame loop. One job: wire canvas, input, sound
+// and race together, step the physics at a fixed 120 Hz (accumulated from
+// real frame time), and draw every frame. It also reads the URL: ?shot=
+// stages a screenshot scene, and ?test=1 exposes window.__game plus an
+// optional &ts= time scale and &autopilot=1 for the headless test driver.
 
-import { Input } from './input.js';
-import { Game } from './race.js';
-import { Renderer } from './render.js';
-import { Sound } from './sound.js';
-import { stageShot } from './shots.js';
+import { STEP } from './config.js';
+import { createInput } from './input.js';
+import { SoundFX } from './sound.js';
+import { Race } from './race.js';
+import { drawScene } from './render.js';
+import { createCars } from './cars.js';
+import { setupShot } from './shots.js';
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
-const sound = new Sound();
-const input = new Input(canvas);
-const game = new Game(sound);
-const renderer = new Renderer();
-
-let timeScale = 1;
-
-// Playtest handle: lets a headless driver read state, enable an autopilot
-// for the player car and stretch time. Harmless in normal play.
-window.__game = {
-  game,
-  input,
-  sound,
-  setTimeScale(v) { timeScale = Math.max(0.25, Math.min(6, v || 1)); },
-  setAutopilot(v) { game.autopilot = !!v; },
-};
-
-// Audio unlock + mute wiring.
-const muteBtn = document.getElementById('btn-mute');
-function refreshMuteIcon() {
-  if (muteBtn) muteBtn.innerHTML = sound.muted ? '&#128263;' : '&#128266;';
-}
-window.addEventListener('pointerdown', () => sound.ensure(), { passive: true });
-window.addEventListener('keydown', () => sound.ensure());
-if (muteBtn) {
-  muteBtn.addEventListener('click', () => {
-    sound.ensure();
-    sound.toggleMute();
-    refreshMuteIcon();
-  });
-}
-
 const params = new URLSearchParams(location.search);
-const shot = params.get('shot');
 
+const input = createInput(canvas);
+const sound = new SoundFX();
+const race = new Race(input, sound);
+
+// Browsers only let audio start after a gesture; arm it on the first one.
+const armAudio = () => { sound.ensure(); };
+window.addEventListener('keydown', armAudio, { once: true });
+window.addEventListener('pointerdown', armAudio, { once: true });
+
+const shot = params.get('shot');
 if (shot) {
-  stageShot(game, shot);
-  renderer.draw(ctx, game);
-  window.__ready = true;
+  setupShot(race, shot, Number(params.get('seed') ?? 7) || 7);
 } else {
-  let last = performance.now();
-  const frame = (now) => {
-    let dt = Math.min(0.05, (now - last) / 1000);
-    last = now;
-    dt *= timeScale;
-    const presses = input.takePresses().filter((code) => {
-      if (code === 'KeyM') {
-        sound.ensure();
-        sound.toggleMute();
-        refreshMuteIcon();
-        return false;
-      }
-      return true;
-    });
-    game.update(dt, input, presses);
-    renderer.draw(ctx, game);
-    requestAnimationFrame(frame);
+  // The title screen floats over a gridded field on Golden Dunes.
+  race.cars = createCars(race.track);
+  race.order = [...race.cars];
+}
+
+const testMode = params.get('test') === '1';
+let timeScale = 1;
+if (testMode) {
+  timeScale = Math.max(1, Math.min(5, Number(params.get('ts') ?? 1) || 1));
+  if (params.get('autopilot') === '1') race.autopilot = true;
+  window.__game = {
+    race,
+    state: () => race.debugState(),
+    startQuick: (i) => race.startQuick(i),
+    startChampionship: () => race.startChampionship(),
+    startTimeTrial: (i) => race.startTimeTrial(i),
+    setAutopilot: (b) => { race.autopilot = !!b; },
+    press: (code) => {
+      window.dispatchEvent(new KeyboardEvent('keydown', { code }));
+      window.dispatchEvent(new KeyboardEvent('keyup', { code }));
+    },
   };
+}
+
+let last = performance.now();
+let acc = 0;
+function frame(nowMs) {
+  const dtReal = Math.min(0.1, (nowMs - last) / 1000);
+  last = nowMs;
+  if (!shot) {
+    acc += dtReal * timeScale;
+    let guard = 0;
+    while (acc >= STEP && guard++ < 80) {
+      race.update(STEP);
+      acc -= STEP;
+    }
+    if (guard >= 80) acc = 0;
+  }
+  drawScene(ctx, race, input, nowMs / 1000);
   requestAnimationFrame(frame);
 }
+requestAnimationFrame(frame);

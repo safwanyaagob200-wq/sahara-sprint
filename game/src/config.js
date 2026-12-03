@@ -1,45 +1,64 @@
-// Sahara Sprint — shared constants: view, race format, roster, physics.
-// One place for every tuned number so the other modules stay declarative.
+// config.js — every constant the game tunes by: canvas, physics, the car
+// roster, the points table and the touch layout. One job: hold the numbers.
 
-export const VIEW_W = 1280;
-export const VIEW_H = 720;
+// The whole world is one screen: 1280×720, every track drawn inside it.
+export const W = 1280;
+export const H = 720;
 
-export const LAPS = 3;               // laps in every race
-export const ROAD_HALF = 46;         // half the road width in px (~92 px road)
-export const CAR_LEN = 32;           // car sprite length in px
-export const CAR_WID = 17;           // car sprite width in px
-export const POINTS = [10, 8, 6, 5, 4, 3]; // championship points by finish
+export const LAPS = 3;               // laps in every race and time trial
+export const ROAD_HALF = 46;         // half the road width in px (road ≈ 92)
+export const CAR_R = 13;             // collision / body radius in px
+export const COUNTDOWN_S = 3.2;      // 3 · 2 · 1 · GO
 
-// The field. The player is the Golden Falcon; rivals carry an AI skill that
-// scales their pace (1.00 would be a perfect driver). Colours are body / trim.
-export const ROSTER = [
-  { name: 'Golden Falcon', tag: 'YOU', color: '#f5b921', trim: '#3a2703', skill: 1.0, player: true },
-  { name: 'Sirocco', tag: 'SIR', color: '#e33e2b', trim: '#4d0d04', skill: 0.97, player: false },
-  { name: 'Mirage', tag: 'MIR', color: '#2b7fe3', trim: '#08264f', skill: 0.95, player: false },
-  { name: 'Nomad', tag: 'NOM', color: '#37b24d', trim: '#0b3d1a', skill: 0.93, player: false },
-  { name: 'Dune Viper', tag: 'VIP', color: '#9775fa', trim: '#2a1850', skill: 0.915, player: false },
-  { name: 'Sandstorm', tag: 'SAN', color: '#e8e3d9', trim: '#4c463e', skill: 0.90, player: false },
-];
-
-// Grid slots in start order: the player lines up third, with rivals to chase
-// and rivals in the mirrors. Values are indices into ROSTER.
-export const GRID_ORDER = [1, 2, 0, 3, 4, 5];
-
-// Arcade physics, in px and seconds.
+// Arcade physics (px, seconds, radians).
 export const PHYS = {
-  maxSpeed: 308,        // px/s on the road, before skill / rubber-band scaling
-  sandMaxTouch: 172,    // px/s cap in sand for touch drivers (gentler)
-  sandMaxKeys: 118,     // px/s cap in sand for keyboard drivers
-  engine: 265,          // px/s^2 of engine force at standstill
-  brake: 340,           // px/s^2 of braking
-  reverseMax: 88,       // px/s backwards
-  rollDrag: 0.55,       // 1/s rolling resistance coefficient
-  sandDrag: 2.6,        // extra 1/s drag while in the sand
-  gripRoad: 9.5,        // 1/s lateral grip on asphalt (higher = less slide)
-  gripSand: 4.2,        // 1/s lateral grip in sand (looser, driftier)
-  steerRate: 2.75,      // rad/s of steering at full lock and moderate speed
-  rubberBand: 0.06,     // ±6% AI pace swing against the player's progress
-  rubberRange: 1500,    // px of progress gap that earns the full swing
+  accel: 265,            // throttle acceleration
+  brake: 360,            // braking deceleration
+  reverseMax: 95,        // top reverse speed
+  drag: 0.55,            // exponential velocity drag on tarmac
+  gripRoad: 9.0,         // lateral grip on the road (higher = less slide)
+  gripSand: 3.1,         // lateral grip on sand (slidey)
+  sandDrag: 2.6,         // extra drag off-road
+  sandMax: 148,          // off-road speed cap, keyboard play
+  sandMaxTouch: 196,     // gentler off-road cap for touch play
+  turnRate: 2.55,        // rad/s at full lock and full speed factor
+  steerSpeedRef: 130,    // speed at which steering reaches full authority
 };
 
-export const KMH = 0.56; // px/s → km/h display factor (308 px/s ≈ 172 km/h)
+// Display speed: px/s × this reads as a believable km/h on the speedo.
+export const KMH = 0.56;
+
+// The roster. skill scales an AI car's top speed and cornering judgement;
+// the player is the gold car, third on the grid.
+export const ROSTER = [
+  { name: 'Sirocco',     color: '#d8402e', trim: '#7d1d10', skill: 0.970, ai: true },
+  { name: 'Mirage',      color: '#2e7fd8', trim: '#123f73', skill: 0.950, ai: true },
+  { name: 'Golden Falcon', color: '#f2b01e', trim: '#8a5d00', skill: 1.0, ai: false },
+  { name: 'Nomad',       color: '#3fae5a', trim: '#1c5c2e', skill: 0.930, ai: true },
+  { name: 'Dune Viper',  color: '#8a3fd1', trim: '#4a1f78', skill: 0.915, ai: true },
+  { name: 'Sandstorm',   color: '#e8e3d8', trim: '#8f887a', skill: 0.900, ai: true },
+];
+export const PLAYER_INDEX = 2;       // Golden Falcon in the roster above
+export const PLAYER_TOP = 308;       // player top speed px/s before rubber-band
+
+// Rubber-banding: an AI car's pace is nudged by the progress gap to the
+// player, clamped to ±6%, so the field stays close without feeling rigged.
+export const BAND = 0.06;
+export const BAND_PER_PX = 0.000045;
+
+// Championship points by finishing position, per leg.
+export const POINTS = [10, 8, 6, 5, 4, 3];
+
+// Touch controls: big corner steering buttons and pedals, drawn on canvas.
+export const TOUCH = {
+  btn: 104,              // steering button size in px
+  margin: 18,            // inset from the canvas corners
+  pedalW: 96,
+  pedalH: 64,
+  steerEngage: 5.0,      // 1/s — how fast touch steering winds on
+  steerRelease: 7.5,     // 1/s — how fast it unwinds to centre
+  speedFade: 0.15,       // steering authority faded at top speed
+};
+
+// Fixed physics step; the render loop accumulates real time into these.
+export const STEP = 1 / 120;

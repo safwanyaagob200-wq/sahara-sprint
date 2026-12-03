@@ -4,63 +4,53 @@
 
 # Sahara Sprint — Grand Prix of the Golden Dunes
 
-A top-down desert circuit racer that runs entirely in the browser: no build
-step, no assets, no network. Two circuits, six cars, one golden falcon.
+A top-down desert circuit racer that runs entirely in the browser: one
+1280×720 canvas, the whole track on screen, six cars, three laps, and a
+three-round championship across three very different circuits.
 
 ## The game
 
-- **Six-car fields** — you drive the gold **Golden Falcon** against five
-  rivals (Sirocco, Mirage, Nomad, Dune Viper, Sandstorm) with distinct AI
-  skills and gentle rubber-banding, so the pack stays close and honest.
-- **Two tracks** — *Golden Dunes*, a flowing daytime desert circuit, and
-  *Oasis Dusk*, a tighter course at sunset with headlight glow, palm shade
-  and a glinting oasis.
-- **Championship mode** — race both tracks back to back, score points by
-  finishing position (10/8/6/5/4/3), and lift the Golden Dunes trophy on the
-  champion screen. Or take a single 3-lap Quick Race on either track.
-- **Arcade handling** — speed-scaled steering with a touch of drift, sand
-  that drags you down off-line, dust bursts, fading skid marks, soft car
-  bumps, a 3-2-1-GO countdown and a FINAL LAP flash.
-- **Full HUD** — lap counter, live position tower, race / lap / best times
-  and a km/h speed readout.
-- **Keyboard and touch** — arrows or WASD (P pause, R restart, M mute); on
-  touch screens the car auto-accelerates and big corner buttons steer, with
-  GAS/BRK pedals.
-- **Sound** — small Web Audio bleeps and an engine hum, synthesized live;
-  nothing is loaded.
+- **Six cars** — you drive the gold **Golden Falcon**, gridding 3rd against
+  Sirocco, Mirage, Nomad, Dune Viper and Sandstorm, each with its own pace
+  and gentle ±6% rubber-banding so the pack stays honest.
+- **Three tracks** — *Golden Dunes* (flowing daytime desert), *Oasis Dusk*
+  (a tighter sunset circuit with headlight glow and a palm-fringed pond),
+  and *Canyon Run* (a winding pass between red-rock mesas in late light).
+- **Modes** — Quick Race on any track, a three-leg **Championship** with
+  points (10/8/6/5/4/3), standings between legs and a podium champion
+  ceremony, and **Time Trial** against the clock with a ghost of your best
+  lap and split deltas.
+- **Feel** — arcade physics with real drift: sand slows you and throws up
+  dust plumes, hard slides smoke the tyres, bumps spark, skid marks fade,
+  and the HUD carries lap, position, a live tower, race/lap/best times and
+  a km/h speedo.
+
+## Controls
+
+- **Steer** ←/→ or A/D · **Gas** ↑ or W · **Brake/reverse** ↓ or S
+- **P** pause · **R** restart · **M** mute · **Enter** confirm
+- **Touch**: the car auto-accelerates; use the big corner steering buttons
+  and the GAS/BRK pedals. Steering is smoothed and the sand penalty is
+  gentler, so thumbs can race too.
 
 ## Run it
 
-```sh
-node serve.ts            # then open http://localhost:8080
+```
+node serve.ts        # then open http://localhost:8080
 ```
 
-## Hand it in
-
-```sh
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-```
-
-`main.ts` copies `game/` and `screenshots/` to the output directory and
-writes `dossier.json` with the vendored make.fun library. Running it twice
-produces identical bytes.
+`main.ts` is the make.fun hand-in program: it copies `game/` and
+`screenshots/` to the output directory and writes `dossier.json` with the
+vendored make.fun library (`vendor/makefun-game.ts`, copied unchanged from
+the bounty kit).
 
 ## Layout
 
-- `game/index.html` — the page; `game/styles.css` — page and touch controls.
+- `game/index.html` + `game/styles.css` — the page
 - `game/src/` — one job per module: `config` (constants and roster),
-  `random` (seeded RNG), `tracks` (both circuits and their scenery),
-  `cars` (physics and AI drivers), `input` (keyboard and touch),
-  `race` (state machine, timing, championship), `render` (track painting,
-  HUD and screens), `sound` (Web Audio), `shots` (staged screenshot
-  scenes), `main` (boot and loop).
-- `vendor/makefun-game.ts` — the make.fun dossier library, vendored
-  unchanged from the competition kit.
-
-An entry to the make.fun bounty
-[best-racing-game-20261202-2000](https://make.fun/bounty/best-racing-game-20261202-2000).
-Referral: [make.fun/r/r4ps8fd3](https://make.fun/r/r4ps8fd3).
-
-## License
-
-MIT — see `LICENSE`.
+  `random` (seeded RNG), `tracks` (spline circuits and painted scenery),
+  `cars` (physics, AI, collisions), `input` (keyboard and touch),
+  `sound` (Web Audio), `race` (modes, championship, particles, ghost),
+  `render` (cars, HUD, menus, podium), `shots` (staged screenshot scenes),
+  `main` (boot and loop)
+- `screenshots/` — real renders of the game, staged with `?shot=` scenes

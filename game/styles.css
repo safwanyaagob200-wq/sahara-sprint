@@ -1,75 +1,35 @@
-/* Sahara Sprint — page and touch-control styling. */
-* { box-sizing: border-box; }
+/* Sahara Sprint — page chrome. The game itself is drawn entirely on the
+   canvas; this only centres it on a dune-dark page and keeps touch input
+   from scrolling or zooming the stage. */
+
 html, body {
   margin: 0;
   padding: 0;
-  background: #17100a radial-gradient(1200px 700px at 50% 30%, #2b1c0e 0%, #17100a 70%);
+  background: #17100a;
   min-height: 100%;
-  font-family: system-ui, "Segoe UI", Roboto, sans-serif;
-  overflow: hidden;
 }
-#stage {
-  position: relative;
-  width: min(100vw, 177.78vh);
-  margin: 0 auto;
-  top: 50vh;
-  transform: translateY(-50%);
-}
-canvas#game {
-  display: block;
-  width: 100%;
-  height: auto;
-  border-radius: 6px;
-  box-shadow: 0 18px 60px rgba(0, 0, 0, 0.55), 0 0 0 1px rgba(245, 185, 33, 0.25);
-  background: #e8c98a;
-  touch-action: none;
-  user-select: none;
-  -webkit-user-select: none;
-}
-#btn-mute {
-  position: absolute;
-  top: 10px;
-  right: 10px;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  border: 1px solid rgba(255, 255, 255, 0.35);
-  background: rgba(20, 14, 8, 0.55);
-  color: #ffe9b0;
-  font-size: 20px;
-  line-height: 1;
-  cursor: pointer;
-  z-index: 5;
-}
-#btn-mute:active { background: rgba(60, 40, 10, 0.75); }
 
-/* Touch controls: shown only when main.js adds .touch to <body>. */
-#touch { display: none; }
-body.touch #touch { display: block; }
-#touch .cluster {
-  position: absolute;
-  bottom: 14px;
+body {
   display: flex;
-  gap: 14px;
-  z-index: 4;
+  align-items: center;
+  justify-content: center;
+  min-height: 100vh;
+  font-family: Verdana, Geneva, Tahoma, sans-serif;
 }
-#touch .cluster.left { left: 14px; }
-#touch .cluster.right { right: 14px; }
-.tbtn {
-  width: 104px;
-  height: 104px;
-  border-radius: 50%;
-  border: 2px solid rgba(255, 255, 255, 0.4);
-  background: rgba(20, 14, 8, 0.45);
-  color: #ffe9b0;
-  font-size: 34px;
-  font-weight: 700;
+
+#stage {
+  line-height: 0;
+  box-shadow: 0 0 60px rgba(0, 0, 0, 0.8);
+}
+
+canvas#game {
+  width: min(100vw, 177.78vh);
+  height: auto;
+  aspect-ratio: 16 / 9;
+  display: block;
+  background: #c9a15f;
   touch-action: none;
   user-select: none;
   -webkit-user-select: none;
   -webkit-tap-highlight-color: transparent;
 }
-.tbtn.held { background: rgba(245, 185, 33, 0.55); color: #241703; }
-.tbtn.pedal { font-size: 24px; letter-spacing: 1px; }
-.tbtn.brk { color: #ffb3a0; }
-.tbtn.gas { color: #c8ffb0; }

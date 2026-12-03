@@ -1,123 +1,145 @@
-// Sahara Sprint — staged screenshot scenes. Loading the game with
-// ?shot=grid|battle|dusk|champion&seed=7 freezes a composed, deterministic
-// moment (the same scenes shots.json points the screenshotter at). These
-// are real game states — real cars on the real tracks, the real HUD and
-// the real championship maths — arranged, not drawn.
+// shots.js — staged scenes for the screenshots. One job: given a scene
+// name and a seed, arrange the race module into one photogenic frozen
+// moment (the render loop draws it; the race is never updated). Every
+// screenshot in screenshots/ is a real render of one of these scenes.
 
 import { LAPS } from './config.js';
-import { nearest, pointAt } from './tracks.js';
+import { getTrack } from './tracks.js';
+import { createCars, computePositions } from './cars.js';
+import { makeRng } from './random.js';
 
-function placeAt(game, car, s, lat, speed, angleJitter = 0) {
-  const p = pointAt(game.track, s);
-  car.x = p.x + -p.dy * lat;
-  car.y = p.y + p.dx * lat;
-  car.angle = Math.atan2(p.dy, p.dx) + angleJitter;
-  car.vx = Math.cos(car.angle) * speed;
-  car.vy = Math.sin(car.angle) * speed;
-  car.vf = speed;
-  car.vl = 0;
-  car.prog = s;
-  car.lastIdx = nearest(game.track, car.x, car.y, undefined).idx;
+function placeOnTrack(race, car, s, lateral, vF) {
+  const track = race.track;
+  const p = track.pointAt(s);
+  car.x = p.x + Math.cos(p.ang + Math.PI / 2) * lateral;
+  car.y = p.y + Math.sin(p.ang + Math.PI / 2) * lateral;
+  car.ang = p.ang;
+  car.idx = track.nearest(car.x, car.y, -1).idx;
+  car.vF = vF;
+  car.speed = vF;
 }
 
-// Lay a pack of cars along the track: entries are [rosterIdx, progOffset,
-// lateral, speed], progOffset relative to `base`.
-function layPack(game, base, entries) {
-  for (const [rosterIdx, off, lat, speed] of entries) {
-    const car = game.cars[rosterIdx];
-    placeAt(game, car, base + off, lat, speed, ((rosterIdx * 7) % 3 - 1) * 0.045);
-  }
-  game.liveOrder = [...game.cars].sort((a, b) => b.prog - a.prog);
-}
-
-function dustTrail(game, fromS, toS, lat) {
-  for (let s = fromS; s < toS; s += 16) {
-    const p = pointAt(game.track, s);
-    game.spawnDust(p.x + -p.dy * lat, p.y + p.dx * lat, 2, 18);
-  }
-  for (let i = 0; i < 3; i++) game.updateFx(0.09);
-}
-
-function skidTrail(game, fromS, toS, lat) {
-  let prev = null;
-  for (let s = fromS; s < toS; s += 9) {
-    const p = pointAt(game.track, s);
-    const x = p.x + -p.dy * lat;
-    const y = p.y + p.dx * lat;
-    if (prev) game.skids.push({ x1: prev[0], y1: prev[1], x2: x, y2: y, a: 0.4 });
-    prev = [x, y];
+function burstDust(race, car, n, big = true) {
+  for (let i = 0; i < n; i++) {
+    race.spawnDust(car.x - Math.cos(car.ang) * (10 + i * 3), car.y - Math.sin(car.ang) * (10 + i * 3), -Math.cos(car.ang) * 30, -Math.sin(car.ang) * 30, big);
   }
 }
 
-export function stageShot(game, name) {
+export function setupShot(race, name, seed) {
+  const rng = makeRng(seed * 7919 + 13);
+  race.autopilot = false;
+  race.paused = false;
+
   if (name === 'grid') {
-    game.startQuick(0);
-    game.stateT = 0.45; // countdown frozen on "3"
-    return game;
+    race.trackIndex = 0;
+    race.track = getTrack(0);
+    race.mode = 'quick';
+    race.champ = null;
+    race.cars = createCars(race.track);
+    race.order = [...race.cars];
+    race.screen = 'countdown';
+    race.countT = 2.55; // the "3" hangs over the grid
+    race.raceTime = 0;
+    race.lapStart = 0;
+    return;
   }
 
-  if (name === 'battle') {
-    game.startQuick(0);
-    const L = game.track.length;
-    const base = L + L * 0.40; // lap 2, into the fast right-hand sweep
-    layPack(game, base, [
-      [1, 74, -13, 262],  // Sirocco leads
-      [0, 32, 11, 258],   // the player, hunting him down
-      [2, 2, -5, 252],    // Mirage alongside
-      [3, -46, 16, 244],  // Nomad
-      [4, -98, -12, 236], // Dune Viper
-      [5, -168, 2, 226],  // Sandstorm
-    ]);
-    game.state = 'racing';
-    game.raceTime = 68.4;
-    game.player.lapStart = 38.2;
-    game.player.lastLap = 31.4;
-    game.player.bestLap = 30.9;
-    game.playerLapShown = 2;
-    dustTrail(game, base - 190, base + 30, 20);
-    dustTrail(game, base - 60, base + 60, -22);
-    skidTrail(game, base - 120, base + 10, 7);
-    return game;
+  if (name === 'finish') {
+    race.trackIndex = 0;
+    race.track = getTrack(0);
+    race.mode = 'quick';
+    race.champ = null;
+    const track = race.track, L = track.length;
+    race.cars = createCars(track);
+    const [sirocco, mirage, player, nomad, viper, sand] = race.cars;
+    // Three abreast at the line on the final lap: Falcon centre, Sirocco
+    // low, Mirage high, all but touching the checkers.
+    placeOnTrack(race, player, L - 12, 0, 278);
+    placeOnTrack(race, sirocco, L - 19, -27, 271);
+    placeOnTrack(race, mirage, L - 26, 27, 266);
+    placeOnTrack(race, nomad, L - 120, -14, 240);
+    placeOnTrack(race, viper, L - 165, 18, 232);
+    placeOnTrack(race, sand, L - 260, -4, 218);
+    for (const [car, s] of [[player, L - 12], [sirocco, L - 19], [mirage, L - 26], [nomad, L - 120], [viper, L - 165], [sand, L - 260]]) {
+      car.sCont = (LAPS - 1) * L + s;
+      car.totalProg = car.sCont;
+      car.lapsDone = LAPS - 1;
+    }
+    computePositions(race.cars);
+    race.order = [...race.cars].sort((a, b) => a.pos - b.pos);
+    burstDust(race, player, 7);
+    burstDust(race, sirocco, 6);
+    burstDust(race, mirage, 6);
+    race.spawnSmoke(player.x - 12, player.y + 6);
+    race.spawnSmoke(sirocco.x - 10, sirocco.y - 8);
+    race.screen = 'racing';
+    race.raceTime = 186.4;
+    race.lapStart = 122.9;
+    race.playerBest = 61.8;
+    return;
   }
 
-  if (name === 'dusk') {
-    game.startQuick(1);
-    const L = game.track.length;
-    const base = L + L * 0.55; // lap 2 on the oasis course, sun going down
-    layPack(game, base, [
-      [4, 62, -10, 244],  // Dune Viper leads at dusk
-      [1, 26, 13, 240],   // Sirocco
-      [0, 0, -3, 238],    // the player, third
-      [2, -42, 15, 230],  // Mirage
-      [3, -88, -14, 222], // Nomad
-      [5, -146, 4, 212],  // Sandstorm
-    ]);
-    game.state = 'racing';
-    game.raceTime = 74.2;
-    game.player.lapStart = 40.0;
-    game.player.lastLap = 33.8;
-    game.player.bestLap = 33.1;
-    game.playerLapShown = 2;
-    dustTrail(game, base - 150, base + 40, -19);
-    skidTrail(game, base - 90, base + 20, -6);
-    return game;
+  if (name === 'canyon') {
+    race.trackIndex = 2;
+    race.track = getTrack(2);
+    race.mode = 'quick';
+    race.champ = null;
+    const track = race.track, L = track.length;
+    race.cars = createCars(track);
+    // The pack, mid-bend in the canyon on lap 2.
+    let bend = 0, worst = -1;
+    track.samples.forEach((s, i) => {
+      if (i > L / 18 && i < track.samples.length - 40 && s.curv > worst) { worst = s.curv; bend = i; }
+    });
+    const baseS = track.samples[bend].cum;
+    const spots = [
+      [0, 2, 252], [1, -16, 246], [2, 14, 258], [3, -30, 228], [4, 34, 236], [5, -52, 214],
+    ];
+    for (const [carI, off, vF] of spots) {
+      const car = race.cars[carI];
+      const s = baseS + off;
+      placeOnTrack(race, car, s, [0, -17, 15, -8, 22, -24][carI], vF);
+      car.sCont = L + s;
+      car.totalProg = car.sCont;
+      car.lapsDone = 1;
+    }
+    computePositions(race.cars);
+    race.order = [...race.cars].sort((a, b) => a.pos - b.pos);
+    burstDust(race, race.cars[2], 6);
+    burstDust(race, race.cars[0], 5);
+    race.spawnSmoke(race.cars[1].x - 10, race.cars[1].y);
+    race.screen = 'racing';
+    race.raceTime = 97.3;
+    race.lapStart = 63.1;
+    race.playerBest = 63.9;
+    void rng;
+    return;
   }
 
-  if (name === 'champion') {
-    game.startChamp();
-    // Two honest legs of championship maths:
-    //   Golden Dunes:  Sirocco 1st, YOU 2nd, Mirage 3rd, Viper 4th, Nomad 5th, Sandstorm 6th
-    //   Oasis Dusk:    YOU 1st, Mirage 2nd, Sirocco 3rd, Viper 4th, Nomad 5th, Sandstorm 6th
-    //   Totals (10/8/6/5/4/3): YOU 18, Sirocco 16, Mirage 14, Viper 10, Nomad 8, Sandstorm 6.
-    game.points = [18, 16, 14, 8, 10, 6];
-    game.champOrder = [0, 1, 2, 4, 3, 5];
-    game.champRace = 1;
-    game.state = 'champion';
-    game.stateT = 0;
-    return game;
+  if (name === 'podium') {
+    race.trackIndex = 0;
+    race.track = getTrack(0);
+    race.mode = 'champ';
+    race.cars = createCars(race.track);
+    // A three-leg championship the Falcon won: 28 points from 1st/2nd/1st.
+    race.champ = {
+      leg: 2,
+      points: [24, 20, 28, 15, 12, 9],
+      legWinners: ['Golden Falcon', 'Sirocco', 'Golden Falcon'],
+    };
+    race.results = computePositions(race.cars);
+    // Confetti already mid-fall all over the frame.
+    for (let i = 0; i < 110; i++) {
+      race.spawnConfetti();
+      const p = race.particles[race.particles.length - 1];
+      p.y = rng() * 700;
+      p.life = rng() * 2.4;
+    }
+    race.screen = 'champion';
+    race.raceTime = 0;
+    return;
   }
 
-  return game;
+  // Unknown scene: fall back to the grid.
+  setupShot(race, 'grid', seed);
 }
-
-export { LAPS };
