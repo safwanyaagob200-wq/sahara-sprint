@@ -1,1 +1,1 @@
-[{"name":"1-monsoon.jpg","query":"?shot=monsoon&seed=7"},{"name":"2-select.jpg","query":"?shot=select&seed=7"},{"name":"3-battle.jpg","query":"?shot=battle&seed=7"},{"name":"4-podium.jpg","query":"?shot=podium&seed=7"}]
+{"seed":7,"shots":[{"file":"screenshots/1-touge.jpg","name":"1-touge","scene":"touge"},{"file":"screenshots/2-select.jpg","name":"2-select","scene":"select"},{"file":"screenshots/3-harbor.jpg","name":"3-harbor","scene":"harbor"},{"file":"screenshots/4-podium.jpg","name":"4-podium","scene":"podium"}],"viewport":{"height":720,"width":1280}}

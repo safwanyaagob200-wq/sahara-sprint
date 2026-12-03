@@ -4,61 +4,46 @@
 
 # Sahara Sprint — Grand Prix of the Golden Dunes
 
-A top-down circuit racer in a single 1280×720 screen, built for the
+A top-down circuit racing game for the desktop browser, built for the
 [make.fun best-racing-game bounty](https://make.fun/bounty/best-racing-game-20261202-2000).
-Eight cars, four circuits, a nine-car garage whose stat sheets genuinely
-change the physics, and a night race in the rain.
+Pick one of nine cars, race eight-car fields across four lush, hand-painted
+circuits — a rainy Japanese touge under a torii gate, the Golden Dunes home
+circuit, a neon harbour at night and a red-rock canyon — drift to charge your
+boost, and chase the Sahara Cup.
 
-## What's in the game
+## Play
 
-- **9 playable cars** on a cinematic CHOOSE YOUR CAR grid — GT, Hypercar,
-  Muscle, Rally, Prototype, Roadster, Desert Truck, Stealth GT — each with
-  SPEED / ACCEL / BRAKES / GRIP / DRIFT bars that map to real physics
-  numbers (top speed, acceleration, braking, lateral grip, slide).
-- **4 tracks**: Golden Dunes (day desert), Oasis Dusk (sunset, headlight
-  cones, the oasis pond), Canyon Run (red-rock S-bends between strata
-  mesas) and Midnight Rain (night street circuit — wet reflective asphalt,
-  neon signs, street lamps, animated rain, spray plumes).
-- **3 modes**: Quick Race on any track; a four-leg **Championship** with
-  points, standings screens and a podium finale on Midnight Rain; and
-  **Time Trial** with a ghost of your best lap and split deltas.
-- **8-car races** with rubber-banding AI, soft car-to-car bumps with
-  sparks, drift smoke, skid marks, sand dust and rain spray.
-- Full HUD: lap, position, live position tower, race/lap/best times and a
-  big km/h readout. Podium celebrations with confetti at every finish.
-- Synthesized Web Audio: countdown, lap and finish jingles, bump thuds and
-  an engine hum that follows your speed. No audio files.
+Serve the `game/` folder with any static file server and open `index.html`:
+
+```
+node serve.ts        # then open http://localhost:8077
+```
+
+Or run the hand-in program, which copies the game and its screenshots to an
+output directory and writes the dossier:
+
+```
+MAKEFUN_OUTPUT_DIR=out node main.ts
+```
 
 ## Controls
 
-- **Keyboard**: arrows / WASD drive, Space (or Shift) handbrake, P pause,
-  R restart, M mute, Enter confirms menus.
-- **Touch**: auto-gas while racing, big corner steering buttons, GAS/BRK
-  pedals, smoothed steering with a high-speed fade, and a gentler
-  off-road penalty for thumb drivers.
-- **Mouse**: click menu rows and car cards.
+- **Arrows / WASD** — steer, accelerate, brake and reverse
+- **Space** — boost (fills by drifting and near-miss overtakes)
+- **P** pause · **R** restart · **M** mute · **Enter** confirm
+- Touch devices get on-screen pedals and steering zones with auto-gas.
 
-## Run it
+## Modes
 
-```
-node serve.ts          # then open http://localhost:8080
-```
-
-or open `game/index.html` through any static file server. The entry
-program (`node main.ts`) copies `game/` and `screenshots/` to the output
-directory and writes `dossier.json` with the vendored make.fun library.
+- **Quick Race** — any of the four tracks, 3 laps, 8 cars.
+- **Championship** — the four-leg Sahara Cup with points and standings.
+- **Time Trial** — solo 3 laps against the ghost of your best lap.
 
 ## Layout
 
-- `game/index.html` + `game/styles.css` — the page.
-- `game/src/` — ES modules, one job each: `config` (constants),
-  `random` (seeded RNG), `tracks` (the four circuits), `cars` (roster,
-  physics, AI), `particles` (dust/smoke/sparks/spray/confetti/rain),
-  `input` (keyboard/mouse/touch), `select` (car & track menus),
-  `race` (session, modes, championship, time trial), `render` (all
-  drawing), `sound` (Web Audio), `shots` (staged screenshot scenes),
-  `main` (boot + fixed-step loop).
-- `screenshots/` — four real renders of the game (Midnight Rain action,
-  the car grid, a Golden Dunes battle, the championship podium).
+- `main.ts` — the hand-in program (copies `game/` + `screenshots/`, writes `dossier.json` via `vendor/makefun-game.ts`)
+- `game/` — the playable game: `index.html`, `styles.css` and ES modules under `src/` (config, random, tracks, cars, input, particles, sound, race, render, select, screens, shots, main)
+- `screenshots/` — real renders of the game, taken in a browser
+- `serve.ts` — a tiny static server for local play
 
-MIT licensed — see `LICENSE`.
+MIT licensed.
