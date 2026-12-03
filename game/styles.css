@@ -57,6 +57,18 @@ body.touch .touchbtn { display: flex; }
   bottom: 18px;
   font-size: 40px;
 }
+/* Steering arrows are CSS triangles, not glyphs: some fonts render the
+   block arrows ambiguously, and a steering button must never lie. */
+.tri {
+  width: 0;
+  height: 0;
+  border-top: 17px solid transparent;
+  border-bottom: 17px solid transparent;
+}
+.tri.left { border-right: 26px solid #ffd873; }
+.tri.right { border-left: 26px solid #ffd873; }
+.touchbtn.held .tri.left { border-right-color: #241703; }
+.touchbtn.held .tri.right { border-left-color: #241703; }
 .touchbtn.steer.left { left: 16px; }
 .touchbtn.steer.right { right: 16px; }
 

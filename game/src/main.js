@@ -41,6 +41,10 @@ muteBtn.addEventListener('click', () => {
 
 const ui = () => ({ touchMode: input.touchMode, muted: sfx.muted });
 
+// A small handle for automated playtests (and curious players in the
+// console): the live race and input objects, nothing more.
+window.__game = { race, input };
+
 const params = new URLSearchParams(location.search);
 if (params.has('shot')) {
   stageScene(race, params.get('shot'), Number(params.get('seed') || 7));

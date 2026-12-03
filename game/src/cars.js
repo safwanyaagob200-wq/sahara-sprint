@@ -178,7 +178,6 @@ export function collideCars(cars, onBump) {
           if (other.bumpCooldown <= 0) { other.bumpCooldown = 0.35; onBump(); }
         }
       }
-      d = 0; // positions changed; nothing else needs the old distance
     }
   }
 }

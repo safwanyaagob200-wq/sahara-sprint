@@ -5,7 +5,7 @@
 // behave. Rendering and sound live elsewhere; this file only decides what
 // is true, and calls the sound hooks it is handed.
 
-import { ENTRANTS, RACE_LAPS, STEP } from './config.js';
+import { ENTRANTS, RACE_LAPS, STEP, KMH_PER_PIXEL } from './config.js';
 import { buildTrack, gridPose } from './track.js';
 import { makeCar, stepCar, aiControl, collideCars, forwardSpeed } from './cars.js';
 
@@ -190,6 +190,6 @@ export class Race {
   }
 
   playerSpeedKmh() {
-    return Math.round(Math.abs(forwardSpeed(this.player)) * 0.72);
+    return Math.round(Math.abs(forwardSpeed(this.player)) * KMH_PER_PIXEL);
   }
 }

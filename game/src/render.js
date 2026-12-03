@@ -4,7 +4,7 @@
 // then draws backdrop, skid marks, dust, cars, the HUD and whichever
 // overlay the race state calls for.
 
-import { VIEW_W, VIEW_H, ROAD_WIDTH, ROAD_HALF, RACE_LAPS } from './config.js';
+import { VIEW_W, VIEW_H, ROAD_WIDTH, ROAD_HALF, RACE_LAPS, KMH_PER_PIXEL } from './config.js';
 import { forwardSpeed } from './cars.js';
 import { Rng } from './random.js';
 
@@ -348,31 +348,33 @@ export class Renderer {
       ctx.fillText(`${i + 1}. ${car.name}`, 40, y);
     });
 
-    // Times, top right.
-    this.panel(1052, 12, 214, 82);
+    // Times, top right — kept clear of the mute button in the corner.
+    this.panel(1006, 12, 214, 82);
     ctx.fillStyle = '#ffd873';
     ctx.font = 'bold 15px system-ui, sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(`RACE ${formatTime(race.raceTime)}`, 1254, 36);
+    ctx.fillText(`RACE ${formatTime(race.raceTime)}`, 1208, 36);
     ctx.fillStyle = '#ffffff';
     ctx.font = '14px system-ui, sans-serif';
-    ctx.fillText(`LAP ${formatTime(p.lapTime)}`, 1254, 58);
-    ctx.fillText(`BEST ${formatTime(p.bestLap)}`, 1254, 80);
+    ctx.fillText(`LAP ${formatTime(p.lapTime)}`, 1208, 58);
+    ctx.fillText(`BEST ${formatTime(p.bestLap)}`, 1208, 80);
 
-    // Speed, bottom right: a big number over a bar.
-    this.panel(1066, 620, 200, 86);
-    const kmh = Math.round(Math.abs(forwardSpeed(p)) * 0.72);
+    // Speed, bottom right: a big number over a bar. On touch devices the
+    // panel slides left, out from under the right steering button.
+    const sx = ui.touchMode ? 856 : 1066;
+    this.panel(sx, 620, 200, 86);
+    const kmh = Math.round(Math.abs(forwardSpeed(p)) * KMH_PER_PIXEL);
     ctx.fillStyle = '#ffffff';
     ctx.font = 'bold 40px system-ui, sans-serif';
     ctx.textAlign = 'right';
-    ctx.fillText(String(kmh), 1196, 664);
+    ctx.fillText(String(kmh), sx + 130, 664);
     ctx.font = 'bold 14px system-ui, sans-serif';
     ctx.fillStyle = '#ffd873';
-    ctx.fillText('km/h', 1254, 664);
+    ctx.fillText('km/h', sx + 188, 664);
     ctx.fillStyle = 'rgba(255,255,255,0.18)';
-    ctx.fillRect(1078, 678, 176, 9);
+    ctx.fillRect(sx + 12, 678, 176, 9);
     ctx.fillStyle = p.offroad ? '#d98f43' : '#ffd873';
-    ctx.fillRect(1078, 678, Math.min(176, (kmh / 225) * 176), 9);
+    ctx.fillRect(sx + 12, 678, Math.min(176, (kmh / 225) * 176), 9);
 
     // Sound state and the keys that matter, kept small and off the road.
     ctx.textAlign = 'center';
