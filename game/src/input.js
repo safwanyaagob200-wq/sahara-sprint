@@ -7,8 +7,6 @@
 // with a gentle fade of lock at high speed) and GAS / BRK pedals work the
 // longitudinal axis.
 
-import { PHYS } from './config.js';
-
 export class Input {
   constructor(canvas) {
     this.held = new Set();
@@ -102,5 +100,3 @@ export class Input {
     return { steer, throttle, brake, touch: this.touchMode };
   }
 }
-
-export { PHYS as _PHYS_UNUSED }; // (tree-shaken away; keeps linters quiet)

@@ -123,17 +123,34 @@ function scatter(track, rng, decor, kind, count, clear, scaleMin, scaleMax) {
 }
 
 // The grandstand sits just after the start line, on whichever side of the
-// road has more room. The gantry straddles the start line itself.
+// road has more room — but it must stay fully on screen and clear of the
+// road, so a side that fails either test loses to the other side, and the
+// final position is clamped into the view. The gantry straddles the start.
 function placeStructures(track) {
   const at = pointAt(track, 150);
   const nx = -at.dy;
   const ny = at.dx;
-  const sideA = clearance(track, at.x + nx * (ROAD_HALF + 95), at.y + ny * (ROAD_HALF + 95));
-  const sideB = clearance(track, at.x - nx * (ROAD_HALF + 95), at.y - ny * (ROAD_HALF + 95));
-  const side = sideA >= sideB ? 1 : -1;
+  const off = ROAD_HALF + 88;
+  const spot = (side) => ({ x: at.x + nx * side * off, y: at.y + ny * side * off });
+  const fits = (p) => p.x > 95 && p.x < VIEW_W - 95 && p.y > 62 && p.y < VIEW_H - 62
+    && clearance(track, p.x, p.y) > ROAD_HALF + 42;
+  let side = clearance(track, at.x + nx * off, at.y + ny * off)
+    >= clearance(track, at.x - nx * off, at.y - ny * off) ? 1 : -1;
+  let pos = spot(side);
+  if (!fits(pos)) {
+    const alt = spot(-side);
+    if (fits(alt)) {
+      side = -side;
+      pos = alt;
+    }
+  }
+  pos = {
+    x: Math.min(VIEW_W - 95, Math.max(95, pos.x)),
+    y: Math.min(VIEW_H - 62, Math.max(62, pos.y)),
+  };
   const grandstand = {
-    x: at.x + nx * side * (ROAD_HALF + 88),
-    y: at.y + ny * side * (ROAD_HALF + 88),
+    x: pos.x,
+    y: pos.y,
     angle: Math.atan2(at.dy, at.dx) + (side < 0 ? Math.PI : 0),
   };
   const start = pointAt(track, 0);

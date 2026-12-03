@@ -41,6 +41,7 @@ export class Game {
     this.playerLapShown = 1;
     this.bumpCool = 0;
     this.liveOrder = [];
+    this.autopilot = false; // playtest handle: an AI drives the player's car
   }
 
   // ---- race setup -------------------------------------------------------
@@ -81,7 +82,7 @@ export class Game {
     this.finalLapFlash = 0;
     this.paused = false;
     this.playerLapShown = 1;
-    this.liveOrder = [...this.cars];
+    this.liveOrder = [...this.cars].sort((a, b) => b.prog - a.prog);
     this.state = 'countdown';
     this.sound.engineStart();
   }
@@ -154,7 +155,9 @@ export class Game {
       for (const car of this.cars) {
         if (car.player) {
           car.topSpeedNow = PHYS.maxSpeed;
-          const ctrl = input.playerControl(half, car.vf / PHYS.maxSpeed, input.touchMode);
+          const ctrl = this.autopilot
+            ? aiControl(car, this.track)
+            : input.playerControl(half, car.vf / PHYS.maxSpeed, input.touchMode);
           stepCar(car, ctrl, half, this.track);
         } else {
           car.topSpeedNow = PHYS.maxSpeed * car.skill * rubberFactor(car, this.player.prog);

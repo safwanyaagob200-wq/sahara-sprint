@@ -259,16 +259,17 @@ function drawTyres(g, d, pal) {
   g.translate(d.x, d.y);
   g.rotate(d.rot);
   g.scale(d.s, d.s);
-  for (let i = 0; i < 3; i++) {
-    g.fillStyle = i === 1 ? pal.kerbA : '#2e2c30';
+  // A top-down cluster of tyre rings, the top one painted kerb-red.
+  const ring = (x, y, color) => {
+    g.strokeStyle = color;
+    g.lineWidth = 4.6;
     g.beginPath();
-    g.arc(i * 9 - 9, 0, 6.4, 0, Math.PI * 2);
-    g.fill();
-    g.fillStyle = 'rgba(240,240,240,0.75)';
-    g.beginPath();
-    g.arc(i * 9 - 9, 0, 2.6, 0, Math.PI * 2);
-    g.fill();
-  }
+    g.arc(x, y, 5.4, 0, Math.PI * 2);
+    g.stroke();
+  };
+  ring(-5.5, 2.5, '#2e2c30');
+  ring(5.5, 2.5, '#2e2c30');
+  ring(0, -3.5, pal.kerbA);
   g.restore();
 }
 
