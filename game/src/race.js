@@ -40,7 +40,8 @@ export function createGame() {
     tt: null,
     results: null, // finishing order of the last race
     confettiT: 0,
-    menuCool: 0,
+    menuCoolX: 0, // per-axis menu repeat cooldowns: the mode menu polls
+    menuCoolY: 0, // both axes each step, so they must not share one timer
     finishDelay: -1,
     quitting: false,
   };
@@ -64,25 +65,29 @@ function axisY(input) {
 
 // One menu step: handles a directional move. A latched one-shot
 // press (flags.press) always registers, even if the key was released
-// between frames; a held key repeats after a short cooldown.
+// between frames; a held key repeats after a short cooldown. The
+// cooldown is per-axis: the mode menu polls both axes every step,
+// and one shared timer let the idle axis reset the active axis's
+// cooldown, spinning the cursor several steps per tap.
 function menuMove(game, input, axis, dt, flags) {
-  game.menuCool -= dt;
+  const key = axis === 'x' ? 'menuCoolX' : 'menuCoolY';
+  game[key] -= dt;
   if (flags && flags.press) {
     const p = axis === 'x'
       ? (flags.press.right ? 1 : 0) - (flags.press.left ? 1 : 0)
       : (flags.press.down ? 1 : 0) - (flags.press.up ? 1 : 0);
     if (p !== 0) {
-      game.menuCool = 0.24;
+      game[key] = 0.24;
       return p;
     }
   }
   const v = axis === 'x' ? axisX(input) : axisY(input);
   if (v === 0) {
-    game.menuCool = 0;
+    game[key] = 0;
     return 0;
   }
-  if (game.menuCool <= 0) {
-    game.menuCool = 0.24;
+  if (game[key] <= 0) {
+    game[key] = 0.24;
     return v;
   }
   return 0;
