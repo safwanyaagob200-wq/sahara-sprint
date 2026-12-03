@@ -4,51 +4,61 @@
 
 # Sahara Sprint — Grand Prix of the Golden Dunes
 
-A top-down desert circuit racer for the [make.fun best-racing-game bounty](https://make.fun/bounty/best-racing-game-20261202-2000). The whole circuit fits on one 1280×720 screen: eight liveried cars, three laps, painted kerbs, a checkered start line, and a golden trophy at the end.
+A top-down circuit racer in a single 1280×720 screen, built for the
+[make.fun best-racing-game bounty](https://make.fun/bounty/best-racing-game-20261202-2000).
+Eight cars, four circuits, a nine-car garage whose stat sheets genuinely
+change the physics, and a night race in the rain.
 
 ## What's in the game
 
-- **Eight cars on track** — you plus seven named rivals (Sirocco, Mirage, Nomad, Dune Viper, Sandstorm, Zephyr, Boulder), each with its own livery, racing number and driving skill, kept honest by gentle ±6% rubber-banding so the pack stays close.
-- **Car select** — three playable machines with real stat differences: the balanced **Falcon GT**, the fast-but-loose **Viper S**, and the grippy **Dune Runner**, presented with stat bars before every race.
-- **Three circuits** — the flowing **Golden Dunes** at midday, the tight **Oasis Dusk** at sunset (headlight cones, tail lights, a glinting pond), and the winding **Canyon Run** through red-rock mesas.
-- **Three modes** — Quick Race on any circuit, a three-leg **Championship** with a points table (10-8-6-5-4-3-2-1) and a podium finale, and **Time Trial** against the ghost of your best lap with split deltas.
-- **Feel** — arcade drift physics, sand that drags you down off-track, dust bursts, tyre smoke, skid marks, spark flashes on contact, speed streaks, soft car-to-car bumps, and a synthesized Web Audio engine (no audio files).
-- **Painted art** — textured asphalt with grain and cracks, rippled sand, grandstands with crowds, a start gantry, SAHARA SPRINT billboards, tents and camper vans, waving kerbs and trackside cacti, palms and mesas.
+- **9 playable cars** on a cinematic CHOOSE YOUR CAR grid — GT, Hypercar,
+  Muscle, Rally, Prototype, Roadster, Desert Truck, Stealth GT — each with
+  SPEED / ACCEL / BRAKES / GRIP / DRIFT bars that map to real physics
+  numbers (top speed, acceleration, braking, lateral grip, slide).
+- **4 tracks**: Golden Dunes (day desert), Oasis Dusk (sunset, headlight
+  cones, the oasis pond), Canyon Run (red-rock S-bends between strata
+  mesas) and Midnight Rain (night street circuit — wet reflective asphalt,
+  neon signs, street lamps, animated rain, spray plumes).
+- **3 modes**: Quick Race on any track; a four-leg **Championship** with
+  points, standings screens and a podium finale on Midnight Rain; and
+  **Time Trial** with a ghost of your best lap and split deltas.
+- **8-car races** with rubber-banding AI, soft car-to-car bumps with
+  sparks, drift smoke, skid marks, sand dust and rain spray.
+- Full HUD: lap, position, live position tower, race/lap/best times and a
+  big km/h readout. Podium celebrations with confetti at every finish.
+- Synthesized Web Audio: countdown, lap and finish jingles, bump thuds and
+  an engine hum that follows your speed. No audio files.
 
 ## Controls
 
-- **Arrows / WASD** — steer, accelerate, brake and reverse
-- **Enter / Space** — confirm · **Esc** — back · **P** — pause · **R** — restart race · **M** — mute
-- **Touch** — the car accelerates on its own; steer with the big corner buttons, brake with BRK, and tap to confirm menus
+- **Keyboard**: arrows / WASD drive, Space (or Shift) handbrake, P pause,
+  R restart, M mute, Enter confirms menus.
+- **Touch**: auto-gas while racing, big corner steering buttons, GAS/BRK
+  pedals, smoothed steering with a high-speed fade, and a gentler
+  off-road penalty for thumb drivers.
+- **Mouse**: click menu rows and car cards.
 
 ## Run it
 
-```sh
-node serve.ts            # serves game/ on http://localhost:8080
+```
+node serve.ts          # then open http://localhost:8080
 ```
 
-No build step and no dependencies: the game is plain static files (`game/index.html` and its ES modules) that run offline in a desktop browser.
-
-## Hand it in
-
-```sh
-mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
-```
-
-`main.ts` (Node 22, standard library only) copies `game/` and `screenshots/` to the output directory and writes `dossier.json` with the vendored make.fun library in `vendor/`.
+or open `game/index.html` through any static file server. The entry
+program (`node main.ts`) copies `game/` and `screenshots/` to the output
+directory and writes `dossier.json` with the vendored make.fun library.
 
 ## Layout
 
-- `game/src/config.js` — shared constants · `random.js` — seeded RNG
-- `game/src/tracks.js` — the three circuits and their centrelines
-- `game/src/cars.js` — car definitions, physics, AI, collisions
-- `game/src/select.js` — car-select logic · `input.js` — keyboard + touch
-- `game/src/race.js` — state machine, championship, time-trial ghost
-- `game/src/render.js` — painted tracks, cars, HUD, screens
-- `game/src/particles.js` — dust, smoke, sparks, skids, confetti
-- `game/src/sound.js` — Web Audio engine · `shots.js` — staged screenshot scenes
-- `game/src/main.js` — boot and the fixed-step frame loop
-
-Screenshots in `shots.json` are real renders of the game's own staged scenes (`?shot=grid|battle|canyon|podium&seed=7`).
+- `game/index.html` + `game/styles.css` — the page.
+- `game/src/` — ES modules, one job each: `config` (constants),
+  `random` (seeded RNG), `tracks` (the four circuits), `cars` (roster,
+  physics, AI), `particles` (dust/smoke/sparks/spray/confetti/rain),
+  `input` (keyboard/mouse/touch), `select` (car & track menus),
+  `race` (session, modes, championship, time trial), `render` (all
+  drawing), `sound` (Web Audio), `shots` (staged screenshot scenes),
+  `main` (boot + fixed-step loop).
+- `screenshots/` — four real renders of the game (Midnight Rain action,
+  the car grid, a Golden Dunes battle, the championship podium).
 
 MIT licensed — see `LICENSE`.

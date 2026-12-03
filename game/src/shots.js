@@ -1,173 +1,100 @@
-// shots.js — staged scenes for the entry's screenshots. The judge
-// scores the game from stills, so each scene is a real game state,
-// built with the game's own setup and physics (a short deterministic
-// simulation for the action shots), then frozen for the camera.
-// Nothing here is a fake overlay: HUD, positions and effects all come
-// from the same state a player would see.
-//
-// Scenes (?shot=<name>&seed=<n>):
-//   grid    eight cars on the Golden Dunes grid, countdown at 3
-//   battle  a dense pack fight on lap 2 at Golden Dunes
-//   canyon  the field strung through a Canyon Run S-bend
-//   podium  the championship podium with the points table
+// shots.js — staged screenshot scenes. With ?shot=<kind>&seed=<n> in the
+// URL the game builds one deterministic, photogenic frame and freezes on
+// it: a rain-soaked pack on Midnight Rain, the car-select grid, a dust
+// battle on Golden Dunes, and the championship podium. These are the four
+// images the judge scores, so each is composed to read instantly.
 
 import { FIXED_DT } from './config.js';
-import { PLAYER_CARS, RIVALS, aiInput, collideCars, makeCar, stepCar, updateProgress } from './cars.js';
-import { addSkid, createParticles, emitConfetti, emitDust, emitSmoke, emitSparks, emitStreak, updateParticles } from './particles.js';
-import { CONFETTI_COLORS, computePositions, setupRace } from './race.js';
+import { ROSTER, snapProgress } from './cars.js';
+import { pointAt } from './tracks.js';
 import { mulberry32 } from './random.js';
-import { TRACKS, nearestSample, pointAtInto, sampleProgress } from './tracks.js';
+import { spawnConfetti, updateParticles } from './particles.js';
+import { createCarSelect } from './select.js';
 
-const _pt = { x: 0, y: 0, tx: 0, ty: 0, nx: 0, ny: 0, angle: 0 };
-
-// Put a car at an exact progress/lateral spot, moving along the line.
-function placeAt(car, track, progress, lateral, lapBase) {
-  pointAtInto(track, progress, _pt);
-  car.x = _pt.x + _pt.nx * lateral;
-  car.y = _pt.y + _pt.ny * lateral;
-  car.angle = _pt.angle;
-  car.vx = _pt.tx * 150;
-  car.vy = _pt.ty * 150;
-  car.vf = 150;
-  const near = nearestSample(track, car.x, car.y, Math.floor((progress / track.length) * track.count));
-  car.sampleIdx = near.index;
-  car.progress = sampleProgress(track, near.index);
-  car.totalProgress = lapBase + car.progress;
-  car._skid = null;
+export function parseShot() {
+  const q = new URLSearchParams(location.search);
+  const kind = q.get('shot');
+  if (!kind) return null;
+  const seed = parseInt(q.get('seed') || '7', 10);
+  return { kind, seed: Number.isFinite(seed) ? seed : 7 };
 }
 
-// Run the real physics for a few steps so dust, smoke, streaks and
-// skid marks develop naturally around the pack.
-function settlePack(game, steps) {
-  const track = game.track;
-  let t = game.raceTime;
-  for (let s = 0; s < steps; s++) {
-    t += FIXED_DT;
-    for (const car of game.cars) {
-      const inp = aiInput(car, track, game.cars, game.player, game.rng);
-      const fx = { dust: 0, smoke: 0 };
-      stepCar(car, inp, track, FIXED_DT, false, fx);
-      const backX = car.x - Math.cos(car.angle) * 12;
-      const backY = car.y - Math.sin(car.angle) * 12;
-      if (fx.dust > 0) emitDust(game.particles, game.rng, backX, backY, fx.dust);
-      if (fx.smoke > 0) emitSmoke(game.particles, game.rng, backX, backY, fx.smoke);
-      if (Math.abs(car.vf) > 230) emitStreak(game.particles, game.rng, backX, backY, car.vx, car.vy);
-      const rx = -Math.sin(car.angle), ry = Math.cos(car.angle);
-      const lx = backX + rx * 8, ly = backY + ry * 8;
-      const gx = backX - rx * 8, gy = backY - ry * 8;
-      if (car._skid && car.drift > 0.24 && Math.abs(car.vf) > 60) {
-        addSkid(game.particles, car._skid.lx, car._skid.ly, lx, ly, car.drift);
-        addSkid(game.particles, car._skid.gx, car._skid.gy, gx, gy, car.drift);
-      }
-      car._skid = { lx, ly, gx, gy };
-      updateProgress(car, track, t);
-    }
-    collideCars(game.cars, (x, y, s2) => emitSparks(game.particles, game.rng, x, y, s2));
-    updateParticles(game.particles, FIXED_DT);
-  }
+// Drop the field onto a photogenic stretch of track, already on lap 2 and
+// at speed, then let the simulation run briefly so dust, spray and smoke
+// develop naturally before the freeze.
+function stageRace(S, frac, rng) {
+  const track = S.track;
+  const L = track.length;
+  const latPattern = [-13, 11, -3, 17, -19, 5, -8, 14];
+  S.phase = 'run';
+  S.raceTime = 34.5;
+  S.cars.forEach((car, i) => {
+    const prog = L * (1 + frac) - i * 30 - (i % 3) * 16;
+    const p = pointAt(track, prog);
+    const lat = latPattern[i % latPattern.length];
+    car.x = p.x + p.nx * lat;
+    car.y = p.y + p.ny * lat;
+    car.angle = p.ang;
+    const sp = car.phys.top * 0.82;
+    car.vx = Math.cos(p.ang) * sp;
+    car.vy = Math.sin(p.ang) * sp;
+    car.vf = sp;
+    car.seg = 0;
+    car.arc = 0;
+    car.progress = 0;
+    // Re-anchor the progress bookkeeping at the placed position.
+    snapProgress(car, track, true);
+    car.progress = prog;
+    car.lastMark = Math.floor(prog / L) * L;
+    car.lapStart = S.raceTime - 11.4;
+    car.lapTimes = [31.2];
+    car.bestLap = 30.6;
+  });
+  S.autopilot = true;
+  for (let k = 0; k < 110; k++) S.update(FIXED_DT);
+  S.debugHold = true;
 }
 
-// A mid-race pack: eight cars strung over ~260 px of centreline at a
-// bend, the player running 3rd, everyone on lap 2.
-function stagePack(game, track, baseFrac) {
-  game.carChoice = 0;
-  setupRace(game, track, 'quick');
-  const base = track.length * baseFrac;
-  const lapBase = track.length; // one full lap already done
-  // Offsets behind the leader; index 2 in running order is the player.
-  const plan = [
-    { who: 'r0', off: 0, lat: -10 },
-    { who: 'r1', off: 30, lat: 13 },
-    { who: 'player', off: 58, lat: -6 },
-    { who: 'r2', off: 92, lat: 15 },
-    { who: 'r3', off: 128, lat: -16 },
-    { who: 'r4', off: 168, lat: 6 },
-    { who: 'r5', off: 208, lat: -12 },
-    { who: 'r6', off: 252, lat: 10 },
-  ];
-  const byKey = { player: game.player };
-  game.cars.forEach((car) => { if (!car.isPlayer) byKey[`r${RIVALS.indexOf(car.def)}`] = car; });
-  for (const item of plan) {
-    const car = byKey[item.who];
-    placeAt(car, track, base - item.off, item.lat, lapBase);
-    car.lapsDone = 2;
-    car.lapStart = 51.3;
-    car.bestLap = 46.2 + (item.off % 5);
-    car.lapTimes = [car.bestLap];
-  }
-  game.screen = 'race';
-  game.running = true;
-  game.raceTime = 97.6;
-  game.player.lapStart = 66.4;
-  game.player.bestLap = 45.87;
-  game.player.lapTimes = [45.87];
-  settlePack(game, 66);
-  computePositions(game);
-}
-
-export function setupShot(game, name, seed) {
-  game.rng = mulberry32(seed * 7919 + 17);
-  if (name === 'grid') {
-    game.carChoice = 0;
-    setupRace(game, TRACKS[0], 'quick');
-    game.countdownT = 0.12;
-    game.countShown = 3;
-    game.screen = 'countdown';
-    return true;
-  }
-  if (name === 'battle') {
-    stagePack(game, TRACKS[0], 0.46);
-    return true;
-  }
-  if (name === 'canyon') {
-    stagePack(game, TRACKS[2], 0.55);
-    return true;
-  }
-  if (name === 'podium') {
-    // A finished championship: the player champion on 28 points.
-    game.carChoice = 0;
-    game.mode = 'champ';
-    game.leg = 2;
-    game.track = TRACKS[2];
-    const player = makeCar(PLAYER_CARS[game.carChoice], true);
-    game.player = player;
-    const rivals = RIVALS.map((def) => makeCar(def, false));
-    const byName = {};
-    rivals.forEach((r) => { byName[r.def.name] = r; });
-    const finalOrder = [player, byName.Mirage, byName.Sirocco, byName['Dune Viper'], byName.Sandstorm, byName.Nomad, byName.Zephyr, byName.Boulder];
-    finalOrder.forEach((car, i) => {
-      car.finished = true;
-      car.finishTime = 148 + i * 2.35;
-    });
-    game.cars = finalOrder;
-    game.results = finalOrder;
-    game.positions = finalOrder;
-    game.playerPos = 1;
-    game.champPoints = {
-      YOU: 28, Sirocco: 24, Mirage: 19, 'Dune Viper': 14,
-      Nomad: 13, Sandstorm: 9, Zephyr: 7, Boulder: 3,
-    };
-    game.champOrders = [
-      ['YOU', 'Sirocco', 'Mirage', 'Dune Viper', 'Nomad', 'Sandstorm', 'Zephyr', 'Boulder'],
-      ['Sirocco', 'YOU', 'Nomad', 'Mirage', 'Dune Viper', 'Zephyr', 'Sandstorm', 'Boulder'],
-      ['YOU', 'Mirage', 'Sirocco', 'Dune Viper', 'Sandstorm', 'Nomad', 'Zephyr', 'Boulder'],
+export function setupShot(S, shot) {
+  const rng = mulberry32(shot.seed * 1000 + 17);
+  if (shot.kind === 'select') {
+    S.mode = 'quick';
+    S.carSel = createCarSelect();
+    S.carSel.cursor = 0;
+    S.screen = 'select';
+    S.debugHold = true;
+  } else if (shot.kind === 'monsoon') {
+    S.debug.start('quick', 3, 0);
+    stageRace(S, 0.34, rng);
+  } else if (shot.kind === 'battle') {
+    S.debug.start('quick', 0, 0);
+    stageRace(S, 0.55, rng);
+  } else if (shot.kind === 'podium') {
+    S.mode = 'champ';
+    S.carIdx = 0;
+    S.track = S.tracks[0];
+    const byId = Object.fromEntries(ROSTER.map((d) => [d.id, d]));
+    const totals = [
+      ['falcon', 40], ['viper', 36], ['mirage', 30], ['nomad', 26],
+      ['runner', 22], ['storm', 19], ['cruiser', 15], ['king', 12],
     ];
-    game.particles = createParticles();
-    // Confetti already in the air, at mixed ages.
-    for (let i = 0; i < 130; i++) {
-      emitConfetti(game.particles, game.rng, 140 + game.rng() * 1000, -10, CONFETTI_COLORS);
-    }
-    for (let s = 0; s < 46; s++) updateParticles(game.particles, FIXED_DT);
-    game.screen = 'podium';
-    return true;
+    S.champ = {
+      leg: 4,
+      points: new Map(totals),
+      legWinners: [byId.viper, byId.falcon, byId.mirage, byId.falcon],
+    };
+    S.podium = {
+      title: 'CHAMPION',
+      top3: [byId.falcon, byId.viper, byId.mirage],
+      rows: totals.map(([id, pts]) => ({ def: byId[id], pts })),
+      champion: byId.falcon,
+      legWinners: S.champ.legWinners,
+      final: true,
+    };
+    S.screen = 'podium';
+    spawnConfetti(rng, 170);
+    for (let k = 0; k < 55; k++) updateParticles(FIXED_DT);
+    S.debugHold = true;
   }
-  return false;
-}
-
-// True when the current URL asks for a staged scene.
-export function shotFromUrl() {
-  const params = new URLSearchParams(window.location.search);
-  const shot = params.get('shot');
-  if (!shot) return null;
-  return { name: shot, seed: Number(params.get('seed') || '7') || 7 };
+  window.__shotReady = true;
 }

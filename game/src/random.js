@@ -1,10 +1,7 @@
-// random.js — a small seeded random generator (mulberry32) plus the
-// helpers the game uses. Everything random in Sahara Sprint flows
-// through one of these generators, never Math.random, so the painted
-// scenery, the AI's little wobbles and the staged screenshots come out
-// identical on every run.
+// random.js — a tiny seeded RNG (mulberry32) plus helpers. Anything that
+// must look identical every time it is drawn (track decoration, staged
+// screenshot scenes) draws from one of these, never from Math.random.
 
-// Create a generator from a numeric seed.
 export function mulberry32(seed) {
   let a = seed >>> 0;
   return function next() {
@@ -15,38 +12,25 @@ export function mulberry32(seed) {
   };
 }
 
-// Turn a short string ("dunes", "grid", ...) into a stable numeric seed.
-export function seedFromString(text) {
-  let h = 2166136261;
-  for (let i = 0; i < text.length; i++) {
-    h ^= text.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return h >>> 0;
+// A non-deterministic RNG for live races (grid shuffles, AI variety), where
+// variety between runs is a feature, not a bug.
+export function liveRng() {
+  return mulberry32((Math.random() * 0xffffffff) >>> 0);
 }
 
-// Float in [min, max).
-export function randRange(rng, min, max) {
-  return min + rng() * (max - min);
+export function range(rng, lo, hi) {
+  return lo + rng() * (hi - lo);
 }
 
-// Integer in [min, max] inclusive.
-export function randInt(rng, min, max) {
-  return min + Math.floor(rng() * (max - min + 1));
+export function rangeInt(rng, lo, hi) {
+  return Math.floor(range(rng, lo, hi + 1));
 }
 
-// True with probability p.
-export function chance(rng, p) {
-  return rng() < p;
-}
-
-// Pick one element of an array.
 export function pick(rng, arr) {
   return arr[Math.floor(rng() * arr.length)];
 }
 
-// A copy of arr shuffled with the generator (Fisher-Yates).
-export function shuffled(rng, arr) {
+export function shuffle(rng, arr) {
   const out = arr.slice();
   for (let i = out.length - 1; i > 0; i--) {
     const j = Math.floor(rng() * (i + 1));
@@ -57,20 +41,13 @@ export function shuffled(rng, arr) {
   return out;
 }
 
-// Clamp v into [min, max].
-export function clamp(v, min, max) {
-  return v < min ? min : v > max ? max : v;
-}
-
-// Linear interpolation.
-export function lerp(a, b, t) {
-  return a + (b - a) * t;
-}
-
-// Shortest signed angular difference from a to b, in (-PI, PI].
-export function angleDelta(a, b) {
-  let d = (b - a) % (Math.PI * 2);
-  if (d > Math.PI) d -= Math.PI * 2;
-  if (d < -Math.PI) d += Math.PI * 2;
-  return d;
+// Stable numeric seed from a short string, so a track name can seed its own
+// decoration without a hand-kept table of magic numbers.
+export function seedFromString(text) {
+  let h = 2166136261;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
 }

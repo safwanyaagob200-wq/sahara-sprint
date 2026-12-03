@@ -1,160 +1,233 @@
-// particles.js — every transient visual effect in one system:
-// dust kicked up in the sand, tyre smoke on hard drifts, spark flashes
-// on car-to-car contact, the fading skid marks cars lay down, speed
-// streaks behind fast cars, and the confetti that rains on the podium.
-//
-// Particles are plain objects in a flat list, updated with the fixed
-// step and drawn by render.js through the draw helpers exported here.
-// Skid marks live in their own capped list of short segments.
+// particles.js — one pool for every transient effect: sand dust, drift
+// smoke, bump sparks, rain spray, podium confetti and the rain itself.
+// Particles live in world space (drawn over the track) or screen space
+// (confetti over the podium). Skid marks are kept in their own fading list.
 
-import { clamp, randRange } from './random.js';
+import { H, W } from './config.js';
+import { mulberry32, range } from './random.js';
 
-export function createParticles() {
-  return {
-    list: [], // dust / smoke / sparks / streaks / confetti
-    skids: [], // {x1,y1,x2,y2,life} segments, newest last
-  };
+const MAX = 1100;
+const pool = [];
+const skids = [];
+const MAX_SKIDS = 700;
+
+export function resetParticles() {
+  pool.length = 0;
+  skids.length = 0;
+  rain.length = 0;
 }
 
-const MAX_PARTICLES = 900;
-const MAX_SKIDS = 420;
-
-function push(sys, p) {
-  if (sys.list.length >= MAX_PARTICLES) sys.list.shift();
-  sys.list.push(p);
+function push(p) {
+  if (pool.length >= MAX) pool.shift();
+  pool.push(p);
 }
 
-// Tan dust burst, used when a car runs wide into the sand.
-export function emitDust(sys, rng, x, y, strength) {
-  const n = Math.round(2 * strength) + (rng() < 0.5 ? 1 : 0);
-  for (let i = 0; i < n; i++) {
-    push(sys, {
-      kind: 'dust',
-      x: x + randRange(rng, -7, 7),
-      y: y + randRange(rng, -7, 7),
-      vx: randRange(rng, -26, 26),
-      vy: randRange(rng, -34, -6),
-      size: randRange(rng, 4, 9) * (0.7 + strength * 0.5),
-      grow: randRange(rng, 9, 17),
-      life: 0,
-      ttl: randRange(rng, 0.45, 0.95),
-      alpha: 0.34,
-    });
-  }
-}
-
-// Pale grey smoke from tyres at big drift angles.
-export function emitSmoke(sys, rng, x, y, strength) {
-  push(sys, {
-    kind: 'smoke',
-    x: x + randRange(rng, -5, 5),
-    y: y + randRange(rng, -5, 5),
-    vx: randRange(rng, -12, 12),
-    vy: randRange(rng, -20, -8),
-    size: randRange(rng, 3.5, 6.5),
-    grow: randRange(rng, 10, 16),
-    life: 0,
-    ttl: randRange(rng, 0.4, 0.8),
-    alpha: 0.3 * strength + 0.12,
+export function spawnDust(x, y, rng, big = 1) {
+  push({
+    type: 'dust', space: 'world', x, y,
+    vx: range(rng, -16, 16), vy: range(rng, -22, -4),
+    life: 0, max: range(rng, 0.5, 0.95), size: range(rng, 7, 13) * big, rot: range(rng, 0, 6.28), vr: range(rng, -1, 1),
   });
 }
 
-// Bright spark flash at a contact point.
-export function emitSparks(sys, rng, x, y, strength) {
-  const n = 5 + Math.round(strength * 6);
-  for (let i = 0; i < n; i++) {
-    const a = rng() * Math.PI * 2;
-    const sp = randRange(rng, 40, 150) * (0.6 + strength * 0.6);
-    push(sys, {
-      kind: 'spark',
-      x, y,
-      vx: Math.cos(a) * sp,
-      vy: Math.sin(a) * sp,
-      size: randRange(rng, 1.2, 2.4),
-      grow: 0,
-      life: 0,
-      ttl: randRange(rng, 0.14, 0.3),
-      alpha: 1,
-    });
-  }
-}
-
-// A short translucent streak trailing a fast car, so stills feel fast.
-export function emitStreak(sys, rng, x, y, vx, vy) {
-  push(sys, {
-    kind: 'streak',
-    x, y,
-    vx: vx * 0.12,
-    vy: vy * 0.12,
-    size: randRange(rng, 12, 22),
-    grow: 0,
-    life: 0,
-    ttl: 0.22,
-    alpha: 0.16,
-    angle: Math.atan2(vy, vx),
+export function spawnSmoke(x, y, rng) {
+  push({
+    type: 'smoke', space: 'world', x, y,
+    vx: range(rng, -10, 10), vy: range(rng, -16, -4),
+    life: 0, max: range(rng, 0.4, 0.75), size: range(rng, 6, 11), rot: range(rng, 0, 6.28), vr: range(rng, -2, 2),
   });
 }
 
-// Colourful confetti for the podium celebration.
-export function emitConfetti(sys, rng, x, y, colors) {
-  for (let i = 0; i < 3; i++) {
-    push(sys, {
-      kind: 'confetti',
-      x: x + randRange(rng, -30, 30),
-      y,
-      vx: randRange(rng, -24, 24),
-      vy: randRange(rng, 12, 46),
-      size: randRange(rng, 3, 6),
-      grow: 0,
-      life: 0,
-      ttl: randRange(rng, 1.6, 3.1),
-      alpha: 1,
-      color: colors[Math.floor(rng() * colors.length)],
-      spin: randRange(rng, -6, 6),
-      rot: rng() * Math.PI,
+export function spawnSparks(x, y, rng, n = 7) {
+  for (let i = 0; i < n; i++) {
+    const a = range(rng, 0, Math.PI * 2);
+    const sp = range(rng, 60, 210);
+    push({
+      type: 'spark', space: 'world', x, y,
+      vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+      life: 0, max: range(rng, 0.18, 0.4), size: range(rng, 1.6, 3), rot: 0, vr: 0,
     });
   }
 }
 
-// Record a skid segment between a tyre's last and current position.
-export function addSkid(sys, x1, y1, x2, y2, strength) {
-  sys.skids.push({ x1, y1, x2, y2, life: 0, ttl: 5.5, alpha: 0.28 * strength });
-  if (sys.skids.length > MAX_SKIDS) sys.skids.splice(0, sys.skids.length - MAX_SKIDS);
+export function spawnSpray(x, y, backAngle, rng, big = 1) {
+  // A fan of droplets thrown backwards from a tyre on the wet road.
+  for (let i = 0; i < 2; i++) {
+    const a = backAngle + range(rng, -0.5, 0.5);
+    const sp = range(rng, 50, 130) * big;
+    push({
+      type: 'spray', space: 'world', x, y,
+      vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+      life: 0, max: range(rng, 0.3, 0.55), size: range(rng, 2, 4.4), rot: 0, vr: 0,
+    });
+  }
 }
 
-// Advance every effect by dt seconds.
-export function updateParticles(sys, dt) {
-  const list = sys.list;
-  for (let i = list.length - 1; i >= 0; i--) {
-    const p = list[i];
+export function spawnConfetti(rng, n = 26) {
+  const colors = ['#ffc21f', '#ff5a3c', '#12b5a5', '#f5f2e8', '#ff4d8d', '#57e389'];
+  for (let i = 0; i < n; i++) {
+    push({
+      type: 'confetti', space: 'screen',
+      x: range(rng, 0, W), y: range(rng, -H * 0.4, -10),
+      vx: range(rng, -24, 24), vy: range(rng, 55, 130),
+      life: 0, max: range(rng, 2.6, 4.4), size: range(rng, 5, 9),
+      rot: range(rng, 0, 6.28), vr: range(rng, -5, 5),
+      color: colors[i % colors.length], sway: range(rng, 1, 3),
+    });
+  }
+}
+
+export function addSkid(x, y, angle, strength) {
+  skids.push({ x, y, angle, life: 0, max: 7, strength });
+  if (skids.length > MAX_SKIDS) skids.shift();
+}
+
+// --- rain: a fixed set of streaks recycled forever -------------------------
+
+const rain = [];
+export function initRain(seed) {
+  rain.length = 0;
+  const rng = mulberry32(seed);
+  for (let i = 0; i < 150; i++) {
+    rain.push({ x: range(rng, -40, W + 40), y: range(rng, -40, H + 40), len: range(rng, 13, 24), sp: range(rng, 620, 900) });
+  }
+}
+
+export function updateParticles(dt) {
+  for (let i = pool.length - 1; i >= 0; i--) {
+    const p = pool[i];
     p.life += dt;
-    if (p.life >= p.ttl) {
-      list.splice(i, 1);
+    if (p.life >= p.max) {
+      pool.splice(i, 1);
       continue;
     }
-    if (p.kind === 'confetti') {
-      p.vy += 26 * dt; // gentle gravity, fluttering fall
-      p.vx *= 1 - 1.6 * dt;
-      p.rot += p.spin * dt;
-    } else if (p.kind === 'spark') {
-      p.vx *= 1 - 3.2 * dt;
-      p.vy *= 1 - 3.2 * dt;
+    if (p.type === 'confetti') {
+      p.x += (p.vx + Math.sin(p.life * p.sway * 2.4) * 26) * dt;
+      p.y += p.vy * dt;
+      p.rot += p.vr * dt;
+    } else if (p.type === 'spark') {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= 0.92;
+      p.vy *= 0.92;
+    } else if (p.type === 'spray') {
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vy += 260 * dt; // droplets fall back to the road
     } else {
-      p.vy -= 4 * dt; // dust and smoke drift up slightly
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.vx *= 0.985;
+      p.vy *= 0.985;
+      p.rot += p.vr * dt;
     }
-    p.x += p.vx * dt;
-    p.y += p.vy * dt;
-    p.size += p.grow * dt;
   }
-  const skids = sys.skids;
   for (let i = skids.length - 1; i >= 0; i--) {
     skids[i].life += dt;
-    if (skids[i].life >= skids[i].ttl) skids.splice(i, 1);
+    if (skids[i].life >= skids[i].max) skids.splice(i, 1);
+  }
+  // Rain falls with a slant, wrapping around the frame.
+  for (const d of rain) {
+    d.y += d.sp * dt;
+    d.x -= d.sp * 0.22 * dt;
+    if (d.y > H + 30) {
+      d.y = -30;
+      d.x += Math.random() * 60;
+    }
+    if (d.x < -50) d.x += W + 80;
   }
 }
 
-// Fade factor 0..1 for a particle's age (in fast, out slow).
-export function fadeOf(p) {
-  const t = p.life / p.ttl;
-  return clamp(t < 0.18 ? t / 0.18 : 1 - (t - 0.18) / 0.82, 0, 1);
+function fade(p) {
+  return 1 - p.life / p.max;
+}
+
+export function drawSkids(ctx) {
+  ctx.save();
+  ctx.fillStyle = '#14100c';
+  for (const s of skids) {
+    const a = 0.34 * s.strength * (1 - s.life / s.max);
+    if (a <= 0.01) continue;
+    ctx.save();
+    ctx.globalAlpha = a;
+    ctx.translate(s.x, s.y);
+    ctx.rotate(s.angle);
+    ctx.fillRect(-7, -2.6, 14, 5.2);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+export function drawWorldParticles(ctx) {
+  for (const p of pool) {
+    if (p.space !== 'world') continue;
+    const f = fade(p);
+    if (p.type === 'dust') {
+      ctx.save();
+      ctx.globalAlpha = 0.42 * f;
+      ctx.fillStyle = '#e8cf9a';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * (1 + p.life * 1.6), 0, 6.29);
+      ctx.fill();
+      ctx.restore();
+    } else if (p.type === 'smoke') {
+      ctx.save();
+      ctx.globalAlpha = 0.4 * f;
+      ctx.fillStyle = '#cfd4da';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size * (1 + p.life * 1.8), 0, 6.29);
+      ctx.fill();
+      ctx.restore();
+    } else if (p.type === 'spark') {
+      ctx.save();
+      ctx.globalAlpha = f;
+      ctx.strokeStyle = '#ffcf4d';
+      ctx.lineWidth = p.size;
+      ctx.beginPath();
+      ctx.moveTo(p.x, p.y);
+      ctx.lineTo(p.x - p.vx * 0.03, p.y - p.vy * 0.03);
+      ctx.stroke();
+      ctx.restore();
+    } else if (p.type === 'spray') {
+      ctx.save();
+      ctx.globalAlpha = 0.75 * f;
+      ctx.fillStyle = '#cfe8ff';
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.size, 0, 6.29);
+      ctx.fill();
+      ctx.restore();
+    }
+  }
+}
+
+export function drawScreenParticles(ctx) {
+  for (const p of pool) {
+    if (p.space !== 'screen') continue;
+    const f = fade(p);
+    ctx.save();
+    ctx.globalAlpha = Math.min(1, f * 1.6);
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rot);
+    ctx.fillStyle = p.color;
+    ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
+    ctx.restore();
+  }
+}
+
+export function drawRain(ctx) {
+  if (rain.length === 0) return;
+  ctx.save();
+  ctx.strokeStyle = 'rgba(190, 220, 255, 0.55)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  for (const d of rain) {
+    ctx.moveTo(d.x, d.y);
+    ctx.lineTo(d.x - d.len * 0.22, d.y + d.len);
+  }
+  ctx.stroke();
+  ctx.restore();
+}
+
+export function particleCount() {
+  return pool.length;
 }

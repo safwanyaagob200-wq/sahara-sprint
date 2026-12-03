@@ -1,289 +1,244 @@
-// cars.js — the cars themselves: the three player-selectable machines
-// with honest stat differences, the seven named rivals, the arcade
-// physics step every car shares, the AI driver (racing line, corner
-// braking, overtaking, rubber-banding) and soft car-to-car bumps.
-//
-// A car state is a plain object:
-//   def        definition (name, colours, number, stats or skill)
-//   isPlayer   true for the human's car
-//   x, y       position (px, screen space)
-//   angle      heading (rad)
-//   vx, vy     velocity (px/s)
-//   vf         forward speed (kept for HUD / engine pitch)
-//   sampleIdx  last known centreline sample (progress tracking)
-//   progress   px along the centreline this lap
-//   lapsDone   completed laps
-//   lapStart   race-clock time the current lap began
-//   lapTimes   finished lap times (s)
-//   bestLap    fastest lap (s) or Infinity
-//   finished   has crossed the line for the last time
-//   finishTime total race time when finished
-//   offTrack   centre is beyond the asphalt edge
-//   drift      0..1 how sideways the car is travelling
-//   steerVis   smoothed steering for the front-wheel drawing
+// cars.js — the nine-car roster, the arcade physics every car shares, the
+// AI that drives the rivals, and the progress/lap bookkeeping that turns a
+// position on the centreline into a race order. A car's five stat bars are
+// not decoration: they are converted into real physics numbers here, so the
+// CHOOSE YOUR CAR screen genuinely changes how the chosen car drives.
 
-import { AI, OFFTRACK_DIST, PHYS } from './config.js';
-import { angleDelta, clamp } from './random.js';
-import { nearestSample, pointAtInto, sampleProgress } from './tracks.js';
+import {
+  CAR_RADIUS, OFFROAD_CAP, OFFROAD_CAP_RAIN, OFFROAD_CAP_TOUCH, ROAD_HALF,
+  RUBBER_BAND, TOUCH_STEER_FADE,
+} from './config.js';
+import { pointAt } from './tracks.js';
+import { addSkid, spawnDust, spawnSmoke, spawnSparks, spawnSpray } from './particles.js';
+import { bumpThud } from './sound.js';
 
-// The three cars the player can pick on the select screen. Stats are
-// real: top = top speed px/s, accel = px/s^2, grip = lateral velocity
-// killed per second, turn = steering rate at full lock.
-export const PLAYER_CARS = [
-  {
-    id: 'falcon',
-    name: 'Falcon GT',
-    tag: 'Balanced all-rounder',
-    color: '#f2b705',
-    accent: '#23262d',
-    stripe: '#23262d',
-    number: 7,
-    stats: { top: 302, accel: 158, grip: 7.6, turn: 3.15 },
-  },
-  {
-    id: 'viper',
-    name: 'Viper S',
-    tag: 'Top speed, loose tail',
-    color: '#d93425',
-    accent: '#f4f1ea',
-    stripe: '#f4f1ea',
-    number: 3,
-    stats: { top: 328, accel: 146, grip: 6.1, turn: 2.95 },
-  },
-  {
-    id: 'runner',
-    name: 'Dune Runner',
-    tag: 'Grip and launch',
-    color: '#2e9e5b',
-    accent: '#ffe9a8',
-    stripe: '#ffe9a8',
-    number: 11,
-    stats: { top: 284, accel: 178, grip: 8.8, turn: 3.4 },
-  },
+export const ROSTER = [
+  { id: 'falcon', name: 'GOLDEN FALCON', cls: 'GT', num: 7, color: '#f2b01e', dark: '#9a6d08', accent: '#20242e', desc: 'Balanced desert predator, quick everywhere it goes.', stats: { spd: 7, acc: 7, brk: 7, grp: 8, drf: 6 } },
+  { id: 'viper', name: 'SIROCCO VIPER', cls: 'HYPERCAR', num: 1, color: '#e33224', dark: '#8f1d14', accent: '#f5f2e8', desc: 'Top-speed missile. Brave hands only, please.', stats: { spd: 10, acc: 8, brk: 6, grp: 6, drf: 7 } },
+  { id: 'mirage', name: 'MIRAGE GT', cls: 'GT', num: 3, color: '#12b5a5', dark: '#0a6e64', accent: '#083b36', desc: 'Cool-headed coupé that grips like a secret.', stats: { spd: 7, acc: 6, brk: 8, grp: 9, drf: 5 } },
+  { id: 'nomad', name: 'NOMAD BRUISER', cls: 'MUSCLE', num: 8, color: '#ef7d1a', dark: '#9c4d0c', accent: '#2b1a08', desc: 'Old-school muscle. Thunders down the straights.', stats: { spd: 8, acc: 9, brk: 5, grp: 5, drf: 8 } },
+  { id: 'runner', name: 'DUNE RUNNER', cls: 'RALLY', num: 5, color: '#3f7fbf', dark: '#274f78', accent: '#f5f2e8', desc: 'Born for loose surfaces and rough edges.', stats: { spd: 6, acc: 8, brk: 7, grp: 9, drf: 9 } },
+  { id: 'storm', name: 'SANDSTORM X', cls: 'PROTOTYPE', num: 9, color: '#9b4dca', dark: '#5f2d80', accent: '#ffd94d', desc: 'Experimental aero. Nervous, twitchy, rapid.', stats: { spd: 9, acc: 9, brk: 6, grp: 7, drf: 6 } },
+  { id: 'cruiser', name: 'OASIS CRUISER', cls: 'ROADSTER', num: 2, color: '#ff6b5e', dark: '#a03a30', accent: '#fff3e0', desc: 'Sunset roadster, smooth when the road flows.', stats: { spd: 7, acc: 6, brk: 7, grp: 7, drf: 7 } },
+  { id: 'king', name: 'CANYON KING', cls: 'DESERT TRUCK', num: 4, color: '#58a05c', dark: '#356636', accent: '#10240f', desc: 'High-riding truck that shrugs off the sand.', stats: { spd: 6, acc: 7, brk: 8, grp: 8, drf: 8 } },
+  { id: 'wraith', name: 'MIDNIGHT WRAITH', cls: 'STEALTH GT', num: 6, color: '#aebadd', dark: '#5d6a8c', accent: '#101623', desc: 'Night specialist with ice-cold brakes.', stats: { spd: 8, acc: 7, brk: 10, grp: 8, drf: 5 } },
 ];
 
-// The seven rivals. Skill scales their top speed, cornering and
-// reaction; each has a stable personality offset on the racing line.
-export const RIVALS = [
-  { name: 'Sirocco', color: '#ff7a1a', accent: '#1d1d24', stripe: '#ffffff', number: 1, skill: 0.97, lineBias: -6 },
-  { name: 'Mirage', color: '#8b46c7', accent: '#f2e8ff', stripe: '#f2e8ff', number: 5, skill: 0.95, lineBias: 7 },
-  { name: 'Nomad', color: '#1f9e9a', accent: '#083b39', stripe: '#083b39', number: 9, skill: 0.93, lineBias: -11 },
-  { name: 'Dune Viper', color: '#2b2b30', accent: '#ffd21f', stripe: '#ffd21f', number: 13, skill: 0.915, lineBias: 10 },
-  { name: 'Sandstorm', color: '#e8e3d8', accent: '#c22f1e', stripe: '#c22f1e', number: 21, skill: 0.9, lineBias: -3 },
-  { name: 'Zephyr', color: '#2f6fd0', accent: '#ffffff', stripe: '#ffffff', number: 17, skill: 0.885, lineBias: 5 },
-  { name: 'Boulder', color: '#8a5a33', accent: '#2e1c0d', stripe: '#2e1c0d', number: 27, skill: 0.87, lineBias: -8 },
-];
-
-// Rival physics derived from skill: quick but never superhuman.
-function rivalStats(skill) {
+// Stat bars (1..10) become physics. Tuned so the slowest top speed still
+// feels quick and the grippiest car cannot cheat the corners entirely.
+export function physFromStats(s) {
   return {
-    top: 238 + skill * 72, // 301 .. 308 px/s at the sharp end
-    accel: 118 + skill * 44,
-    grip: 6.4 + skill * 1.6,
-    turn: 2.8 + skill * 0.5,
+    top: 236 + s.spd * 12.5, // px/s: 261 .. 361
+    accel: 126 + s.acc * 17, // px/s^2
+    brake: 235 + s.brk * 30, // px/s^2
+    latDamp: 4.4 + s.grp * 0.85, // lateral velocity decay, /s
+    driftKeep: 0.26 + s.drf * 0.05, // how much slide survives the handbrake
+    steerRate: 2.3 + s.grp * 0.07, // rad/s at full authority
   };
 }
 
-// Create a fresh car state for a definition.
-export function makeCar(def, isPlayer) {
-  const stats = isPlayer ? def.stats : rivalStats(def.skill);
+export function makeCar(def, opts = {}) {
   return {
     def,
-    isPlayer,
-    stats,
-    x: 0, y: 0, angle: 0,
-    vx: 0, vy: 0, vf: 0,
-    sampleIdx: 0,
-    progress: 0,
-    totalProgress: 0,
-    lapsDone: 0,
-    lapStart: 0,
-    lapTimes: [],
-    bestLap: Infinity,
-    finished: false,
-    finishTime: 0,
-    offTrack: false,
-    drift: 0,
-    steerVis: 0,
-    band: 1, // current rubber-band multiplier (AI only)
-    wobble: 0, // seeded per-driver phase, assigned at grid time
+    phys: physFromStats(def.stats),
+    isPlayer: !!opts.isPlayer,
+    skill: opts.skill ?? 1,
+    x: 0, y: 0, angle: 0, vx: 0, vy: 0, vf: 0,
+    seg: 0, arc: 0, progress: 0, dist: 0,
+    offroad: false, drift: 0, topEff: 0,
+    lineOffset: opts.lineOffset ?? 0,
+    finished: false, finishTime: 0,
+    lap: 1, lapStart: 0, lapTimes: [], bestLap: Infinity,
+    emitAcc: 0, skidAcc: 0,
+    name: def.name,
   };
 }
 
-// Place a car on the starting grid: slot 0 is pole, two columns,
-// staggered rows behind the start line. Facing along the track.
-const _gridPoint = { x: 0, y: 0, tx: 0, ty: 0, nx: 0, ny: 0, angle: 0 };
+function wrapAngle(a) {
+  while (a > Math.PI) a -= Math.PI * 2;
+  while (a < -Math.PI) a += Math.PI * 2;
+  return a;
+}
+
+// Find the nearest centreline sample, searching a window around the last
+// known one (the car can only have moved a few samples per step).
+export function snapProgress(car, track, global = false) {
+  const m = track.samples;
+  const span = global ? m : 64;
+  let best = -1;
+  let bestD = Infinity;
+  for (let k = global ? 0 : -span; k <= (global ? m - 1 : span); k++) {
+    const i = global ? k : (((car.seg + k) % m) + m) % m;
+    const dx = track.pts[i][0] - car.x;
+    const dy = track.pts[i][1] - car.y;
+    const d = dx * dx + dy * dy;
+    if (d < bestD) {
+      bestD = d;
+      best = i;
+    }
+  }
+  const newArc = track.cum[best];
+  let delta = newArc - car.arc;
+  const L = track.length;
+  if (delta > L / 2) delta -= L;
+  if (delta < -L / 2) delta += L;
+  car.progress += delta;
+  car.arc = newArc;
+  car.seg = best;
+  car.dist = Math.sqrt(bestD);
+  car.offroad = car.dist > ROAD_HALF + 9;
+  car.lap = Math.max(1, Math.floor(car.progress / L) + 1);
+  return car;
+}
+
 export function placeOnGrid(car, track, slot) {
   const row = Math.floor(slot / 2);
   const col = slot % 2;
-  const back = 34 + row * 40;
-  const lateral = col === 0 ? -22 : 22;
-  const progress = track.length - back;
-  pointAtInto(track, progress, _gridPoint);
-  car.x = _gridPoint.x + _gridPoint.nx * lateral;
-  car.y = _gridPoint.y + _gridPoint.ny * lateral;
-  car.angle = _gridPoint.angle;
-  car.vx = 0; car.vy = 0; car.vf = 0;
-  const near = nearestSample(track, car.x, car.y, 0);
-  car.sampleIdx = near.index;
-  car.progress = sampleProgress(track, near.index);
-  car.totalProgress = car.progress - track.length; // behind the line
-  car.lapsDone = 0;
-  car.lapTimes = [];
-  car.bestLap = Infinity;
-  car.finished = false;
-  car.finishTime = 0;
-  car.drift = 0;
-  car.steerVis = 0;
-  car.band = 1;
+  const back = 46 + row * 38;
+  const lat = col === 0 ? -17 : 17;
+  const p = pointAt(track, -back);
+  car.x = p.x + p.nx * lat;
+  car.y = p.y + p.ny * lat;
+  car.angle = p.ang;
+  car.vx = 0;
+  car.vy = 0;
+  car.vf = 0;
+  car.seg = 0;
+  car.arc = 0;
+  car.progress = 0;
+  snapProgress(car, track, true);
+  // snapProgress measured from arc 0; the grid sits behind the line, so the
+  // honest starting progress is negative the distance behind it.
+  car.progress = -back;
+  car.lap = 1;
 }
 
-// Refresh a car's progress/lap bookkeeping after it has moved.
-// Handles the start/finish wrap in both directions.
-export function updateProgress(car, track, raceTime) {
-  const near = nearestSample(track, car.x, car.y, car.sampleIdx);
-  car.sampleIdx = near.index;
-  car.offTrack = near.dist > OFFTRACK_DIST;
-  const p = sampleProgress(track, near.index);
-  const len = track.length;
-  const prev = car.progress;
-  // Forward wrap: crossed the start line.
-  if (prev > len * 0.72 && p < len * 0.28) {
-    if (car.lapsDone > 0 || car.totalProgress > -len * 0.5) {
-      const lapTime = raceTime - car.lapStart;
-      if (car.lapsDone >= 1 && lapTime > 5) {
-        car.lapTimes.push(lapTime);
-        if (lapTime < car.bestLap) car.bestLap = lapTime;
-      }
-      car.lapsDone += 1;
-      car.lapStart = raceTime;
-    }
-    car.totalProgress += p + len - prev;
-  } else if (prev < len * 0.28 && p > len * 0.72) {
-    car.totalProgress -= prev + len - p;
-  } else {
-    car.totalProgress += p - prev;
+// The shared drive model. ctrl: {throttle, brake, steer, handbrake, touch}
+// where steer is -1..1 and touch marks a thumb-steered (faded) input.
+export function stepCar(car, ctrl, dt, track, rng) {
+  const phys = car.phys;
+  const fx = Math.cos(car.angle);
+  const fy = Math.sin(car.angle);
+  let vf = car.vx * fx + car.vy * fy;
+  let lx = car.vx - fx * vf;
+  let ly = car.vy - fy * vf;
+
+  const spdRatio = Math.min(1, Math.abs(vf) / phys.top);
+  let authority = Math.min(1, Math.abs(vf) / 55) * (1.18 - 0.52 * spdRatio);
+  if (ctrl.touch) authority *= 1 - TOUCH_STEER_FADE * spdRatio;
+  if (Math.abs(ctrl.steer) > 0.01) {
+    car.angle += ctrl.steer * phys.steerRate * authority * dt * (vf < -1 ? -1 : 1);
   }
-  car.progress = p;
-}
 
-// The arcade physics step shared by every car. input is
-// { throttle: 0..1, brake: 0..1, steer: -1..1 }. touchMode softens the
-// sand penalty for the player. fx collects effect intensities the
-// caller turns into particles: { dust, smoke } rates for this step.
-export function stepCar(car, input, track, dt, touchMode, fx) {
-  const stats = car.stats;
-  const fxv = Math.cos(car.angle);
-  const fyv = Math.sin(car.angle);
-  const rxv = -fyv; // right vector
-  const ryv = fxv;
-  let vf = car.vx * fxv + car.vy * fyv;
-  let vl = car.vx * rxv + car.vy * ryv;
-
-  const off = car.offTrack;
-  let top = stats.top;
-  let drag = PHYS.drag;
-  if (off) {
-    drag += PHYS.sandDrag;
-    top *= touchMode && car.isPlayer ? 0.62 : PHYS.sandTopFactor;
+  const rain = track.theme === 'rain';
+  let cap = phys.top;
+  if (car.offroad) cap = phys.top * (ctrl.touch ? OFFROAD_CAP_TOUCH : rain ? OFFROAD_CAP_RAIN : OFFROAD_CAP);
+  if (car.isPlayer || !car.finished) {
+    if (ctrl.throttle) vf += phys.accel * dt * (vf < 0 ? 1.7 : 1);
+    if (ctrl.brake) vf -= phys.brake * dt;
   }
-  // Engine and brakes.
-  if (input.throttle > 0) vf += input.throttle * stats.accel * dt * (vf < top ? 1 : 0);
-  if (input.brake > 0) {
-    if (vf > 4) vf -= PHYS.brakeForce * input.brake * dt;
-    else vf = Math.max(-PHYS.reverseTop, vf - stats.accel * 0.55 * input.brake * dt);
-  }
-  // Drag and rolling resistance; soft cap at top speed.
-  vf -= vf * drag * dt;
-  if (vf > 0) vf = Math.max(0, vf - PHYS.rollDrag * dt);
-  if (vf < 0) vf = Math.min(0, vf + PHYS.rollDrag * dt);
-  if (vf > top) vf = Math.max(top, vf - 130 * dt);
+  vf -= vf * (car.offroad ? 0.85 : 0.3) * dt;
+  if (ctrl.handbrake) vf -= vf * 1.15 * dt;
+  if (vf > cap) vf = Math.max(cap, vf - 300 * dt);
+  if (vf < -85) vf = -85;
 
-  // Steering: authority grows with speed, fades gently at the top end.
-  const speedRatio = clamp(Math.abs(vf) / 300, 0, 1);
-  const authority = clamp(Math.abs(vf) / 55, 0, 1) * (1 - 0.12 * speedRatio);
-  const steerRate = stats.turn * authority * (vf < 0 ? -1 : 1);
-  car.angle += input.steer * steerRate * dt;
-  car.steerVis += (input.steer - car.steerVis) * Math.min(1, dt * 10);
+  let damp = phys.latDamp;
+  if (ctrl.handbrake) damp = Math.max(1.1, damp * (1 - phys.driftKeep * 1.6));
+  const keep = Math.exp(-damp * dt);
+  lx *= keep;
+  ly *= keep;
 
-  // Grip kills sideways velocity; less of it off-track or at big angles.
-  const grip = stats.grip * (off ? PHYS.sandGripFactor : 1);
-  const driftNow = clamp(Math.abs(vl) / 120, 0, 1);
-  car.drift = driftNow;
-  vl -= vl * Math.min(1, grip * dt);
-  // Recompose velocity along the (possibly new) heading.
   const nfx = Math.cos(car.angle);
   const nfy = Math.sin(car.angle);
-  car.vx = nfx * vf + -nfy * vl;
-  car.vy = nfy * vf + nfx * vl;
+  car.vx = nfx * vf + lx;
+  car.vy = nfy * vf + ly;
   car.x += car.vx * dt;
   car.y += car.vy * dt;
   car.vf = vf;
+  car.drift = Math.min(1, Math.hypot(lx, ly) / 115);
 
-  if (fx) {
-    fx.dust = off && Math.abs(vf) > 26 ? clamp(Math.abs(vf) / 170, 0.25, 1.3) : 0;
-    fx.smoke = driftNow > 0.34 && Math.abs(vf) > 90 ? (driftNow - 0.34) * 1.6 : 0;
-  }
-}
+  snapProgress(car, track);
 
-// Build the AI input for one rival. The driver aims at a lookahead
-// point on the centreline (with its own lateral bias and an avoidance
-// shift when a car is close ahead), brakes for curvature, and gets a
-// rubber-band skill adjustment relative to the player's progress.
-const _aiPoint = { x: 0, y: 0, tx: 0, ty: 0, nx: 0, ny: 0, angle: 0 };
-export function aiInput(car, track, cars, player, rng) {
-  const stats = car.stats;
-  // Rubber banding: compare total progress with the player's.
-  const gap = player.totalProgress - car.totalProgress;
-  const bandT = clamp(gap / AI.rubberRange, -1, 1);
-  car.band = 1 + bandT * AI.rubberBand;
-
-  const speed = Math.abs(car.vf);
-  const look = AI.lookaheadBase + speed * AI.lookaheadPerSpeed;
-  // Player definitions carry no lineBias/skill; the AI only drives
-  // them in staged scenes, so fall back to neutral values.
-  let lateral = (car.def.lineBias || 0) + Math.sin(car.totalProgress * 0.004 + car.wobble) * 5;
-
-  // Avoidance: if a car is just ahead and close laterally, shift away.
-  for (const other of cars) {
-    if (other === car) continue;
-    const dx = other.x - car.x;
-    const dy = other.y - car.y;
-    const ahead = dx * Math.cos(car.angle) + dy * Math.sin(car.angle);
-    const side = dx * -Math.sin(car.angle) + dy * Math.cos(car.angle);
-    if (ahead > 4 && ahead < AI.avoidRadius && Math.abs(side) < 26) {
-      lateral += side > 0 ? -20 : 20;
+  // --- effects -------------------------------------------------------------
+  const rearX = car.x - nfx * 18;
+  const rearY = car.y - nfy * 18;
+  const speed = Math.abs(vf);
+  if (car.offroad && speed > 42) {
+    car.emitAcc += dt * (rain ? 26 : 20);
+    while (car.emitAcc > 1) {
+      car.emitAcc -= 1;
+      if (rain) spawnSpray(rearX, rearY, car.angle + Math.PI, rng, 1.2);
+      else spawnDust(rearX, rearY, rng, 1.15);
+    }
+  } else if (rain && speed > 120) {
+    car.emitAcc += dt * 15;
+    while (car.emitAcc > 1) {
+      car.emitAcc -= 1;
+      spawnSpray(rearX, rearY, car.angle + Math.PI, rng, 0.8);
     }
   }
-  lateral = clamp(lateral, -34, 34);
-
-  pointAtInto(track, car.progress + look, _aiPoint);
-  const txp = _aiPoint.x + _aiPoint.nx * lateral;
-  const typ = _aiPoint.y + _aiPoint.ny * lateral;
-  const want = Math.atan2(typ - car.y, txp - car.x);
-  const delta = angleDelta(car.angle, want);
-  const steer = clamp(delta * 2.4, -1, 1);
-
-  // Corner braking: sample curvature a little ahead.
-  const aheadIdx = (car.sampleIdx + 14) % track.count;
-  const curv = Math.abs(track.samples[aheadIdx].curv);
-  const cornerSpeed = clamp(1.6 / (curv * 900 + 0.35), 120, 400);
-  const topNow = stats.top * car.band * (0.94 + (car.def.skill ?? 0.93) * 0.06);
-  let throttle = 1;
-  let brake = 0;
-  if (car.vf > Math.min(topNow, cornerSpeed)) {
-    throttle = 0;
-    if (car.vf > cornerSpeed + 26) brake = 0.85;
+  if (!car.offroad && car.drift > 0.42 && speed > 90) {
+    car.emitAcc += dt * 16;
+    while (car.emitAcc > 1) {
+      car.emitAcc -= 1;
+      spawnSmoke(rearX, rearY, rng);
+    }
+    car.skidAcc += dt * 34;
+    while (car.skidAcc > 1) {
+      car.skidAcc -= 1;
+      addSkid(car.x - nfy * 9, car.y + nfx * 9, car.angle, car.drift);
+      addSkid(car.x + nfy * 9, car.y - nfx * 9, car.angle, car.drift);
+    }
   }
-  if (car.offTrack) throttle = 1;
-  return { throttle, brake, steer };
+  return car;
 }
 
-// Soft circle collisions between every pair of cars. Overlapping cars
-// are pushed apart and trade a little velocity; a hard enough contact
-// reports a spark through onSpark(x, y, strength).
-export function collideCars(cars, onSpark) {
-  const R = 15.5;
+// AI: chase a point ahead on the centreline, slow for the corner beyond it,
+// lean away from cars alongside, and let rubber banding set the top speed.
+export function aiControl(car, track, player, others) {
+  const look = 54 + Math.abs(car.vf) * 0.62;
+  const tp = pointAt(track, car.arc + look);
+  let tx = tp.x + tp.nx * car.lineOffset;
+  let ty = tp.y + tp.ny * car.lineOffset;
+
+  let avoid = 0;
+  const fx = Math.cos(car.angle);
+  const fy = Math.sin(car.angle);
+  for (const o of others) {
+    if (o === car) continue;
+    const dx = o.x - car.x;
+    const dy = o.y - car.y;
+    const ahead = dx * fx + dy * fy;
+    const side = -dx * fy + dy * fx;
+    if (ahead > 4 && ahead < 62 && Math.abs(side) < 30) {
+      avoid += (side >= 0 ? -1 : 1) * (1 - ahead / 62) * 0.8;
+      if (ahead < 30 && Math.abs(side) < 20) avoid += (side >= 0 ? -1 : 1) * 0.5;
+    }
+  }
+
+  const desired = Math.atan2(ty - car.y, tx - car.x);
+  const diff = wrapAngle(desired - car.angle);
+  const steer = Math.max(-1, Math.min(1, diff * 2.4 + avoid));
+
+  const far = pointAt(track, car.arc + look * 2.1);
+  const curve = Math.abs(wrapAngle(far.ang - tp.ang));
+  const top = car.topEff > 0 ? car.topEff : car.phys.top * car.skill;
+  const target = top * Math.max(0.34, Math.min(1, 1.24 - curve * 1.5));
+  const throttle = car.vf < target;
+  const brake = car.vf > target + 26;
+  return { throttle, brake, steer, handbrake: false, touch: false };
+}
+
+// Rubber banding, applied to AI top speeds before their control runs.
+export function rubberBand(car, player) {
+  const gap = player.progress - car.progress; // px; positive: player ahead
+  const f = Math.max(-1, Math.min(1, gap / 1000));
+  car.topEff = car.phys.top * car.skill * (1 + f * RUBBER_BAND);
+}
+
+// Soft circle collisions: push apart, trade a little velocity, spark and
+// thud when the meeting was hard enough to notice.
+export function resolveCollisions(cars, rng) {
   for (let i = 0; i < cars.length; i++) {
     for (let j = i + 1; j < cars.length; j++) {
       const a = cars[i];
@@ -291,23 +246,26 @@ export function collideCars(cars, onSpark) {
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const d2 = dx * dx + dy * dy;
-      if (!Number.isFinite(d2) || d2 >= (R * 2) * (R * 2) || d2 === 0) continue;
+      const min = CAR_RADIUS * 2;
+      if (d2 >= min * min || d2 === 0) continue;
       const d = Math.sqrt(d2);
       const nx = dx / d;
       const ny = dy / d;
-      const push = (R * 2 - d) / 2;
-      a.x -= nx * push; a.y -= ny * push;
-      b.x += nx * push; b.y += ny * push;
-      const rvx = b.vx - a.vx;
-      const rvy = b.vy - a.vy;
-      const rel = rvx * nx + rvy * ny;
-      if (rel < 0) {
-        const impulse = -rel * 0.62;
-        a.vx -= nx * impulse; a.vy -= ny * impulse;
-        b.vx += nx * impulse; b.vy += ny * impulse;
-        if (rel < -64 && onSpark) {
-          onSpark((a.x + b.x) / 2, (a.y + b.y) / 2, clamp(-rel / 190, 0.3, 1));
-        }
+      const push = (min - d) / 2;
+      a.x -= nx * push;
+      a.y -= ny * push;
+      b.x += nx * push;
+      b.y += ny * push;
+      const rel = Math.abs((b.vx - a.vx) * nx + (b.vy - a.vy) * ny);
+      const avx = (a.vx + b.vx) / 2;
+      const avy = (a.vy + b.vy) / 2;
+      a.vx = avx + (a.vx - avx) * 0.4;
+      a.vy = avy + (a.vy - avy) * 0.4;
+      b.vx = avx + (b.vx - avx) * 0.4;
+      b.vy = avy + (b.vy - avy) * 0.4;
+      if (rel > 55) {
+        spawnSparks((a.x + b.x) / 2, (a.y + b.y) / 2, rng, Math.min(12, 4 + rel / 18));
+        bumpThud(rel / 160);
       }
     }
   }

@@ -1,64 +1,54 @@
-// config.js — every shared constant for Sahara Sprint in one place:
-// canvas size, race format, physics defaults, touch tuning and the
-// championship points table. No logic lives here.
+// config.js — Sahara Sprint shared constants: canvas, race format, physics
+// anchors and the UI palette. Every other module reads its numbers from here
+// so the whole game tunes in one place.
 
-// The whole circuit is visible on one fixed-size stage.
-export const VIEW_W = 1280;
-export const VIEW_H = 720;
+export const W = 1280;
+export const H = 720;
 
-// Race format.
-export const LAPS_PER_RACE = 3;
-export const FIELD_SIZE = 8; // player + 7 rivals
-// Championship / race points by finishing position (1st .. 8th).
-export const POINTS_TABLE = [10, 8, 6, 5, 4, 3, 2, 1];
+export const LAPS = 3; // laps in every race and in a time-trial run
+export const FIELD = 8; // cars on track: the player plus seven rivals
+export const ROSTER_SIZE = 9; // cars on the CHOOSE YOUR CAR grid
+export const POINTS = [12, 9, 7, 6, 5, 4, 3, 2]; // championship points per leg
 
-// Road geometry: full width of the asphalt band, in pixels.
-export const ROAD_WIDTH = 92;
-export const ROAD_HALF = ROAD_WIDTH / 2;
-// A car counts as off-track when its centre is further than this from
-// the centreline (i.e. all four wheels are in the sand).
-export const OFFTRACK_DIST = ROAD_HALF - 6;
+export const ROAD_HALF = 47; // half-width of the road in px (road is ~94 wide)
+export const CAR_LEN = 46;
+export const CAR_WID = 23;
+export const CAR_RADIUS = 17; // collision circle
 
-// Fixed-step simulation: physics always advances in 1/60 s slices so a
-// race plays identically on every machine and in every screenshot.
-export const FIXED_DT = 1 / 60;
+export const FIXED_DT = 1 / 60; // simulation step, seconds
 
-// Display conversion: physics speeds are px/s; the HUD shows km/h.
-export const KMH_PER_PXS = 0.62;
+// Player grid slot (0-based): 4th on the grid, inside of row two.
+export const PLAYER_GRID_SLOT = 3;
 
-// Player physics defaults (per-car stats in cars.js modify these).
-export const PHYS = {
-  drag: 0.5, // proportional speed loss per second on asphalt
-  rollDrag: 9, // constant rolling resistance, px/s^2
-  brakeForce: 260,
-  reverseTop: 84,
-  sandDrag: 1.9, // extra proportional drag in the sand
-  sandTopFactor: 0.46, // top speed multiplier off-track
-  sandGripFactor: 0.45, // lateral grip multiplier off-track
+// Rubber banding: an AI car's top speed is scaled by at most this much,
+// in whichever direction closes the gap to the player.
+export const RUBBER_BAND = 0.06;
+
+// Touch steering smoothing (per second): how fast the smoothed steer value
+// runs toward a held button, and how fast it falls back to centre.
+export const TOUCH_STEER_ENGAGE = 5.0;
+export const TOUCH_STEER_RELEASE = 7.5;
+// At full speed a touch steer input is faded by this fraction, so a thumb
+// tap cannot spin the car on a fast straight.
+export const TOUCH_STEER_FADE = 0.15;
+export const TOUCH_BUTTON = 104; // px, corner steering buttons
+
+// Off-road speed caps, as a fraction of the car's top speed.
+export const OFFROAD_CAP = 0.44;
+export const OFFROAD_CAP_TOUCH = 0.58; // gentler for thumb drivers
+export const OFFROAD_CAP_RAIN = 0.52; // the wet shoulder is kinder than sand
+
+// UI palette: near-black blue panels, warm gold accent, paper-white text.
+export const UI = {
+  panel: 'rgba(8, 12, 22, 0.84)',
+  panelEdge: 'rgba(255, 194, 31, 0.55)',
+  ink: '#f5f2e8',
+  dim: '#b9c2d4',
+  accent: '#ffc21f',
+  accent2: '#ff5a3c',
+  good: '#57e389',
+  bad: '#ff6b5e',
 };
 
-// AI behaviour.
-export const AI = {
-  lookaheadBase: 46, // px of centreline lookahead at standstill
-  lookaheadPerSpeed: 0.34, // extra lookahead per px/s of speed
-  rubberBand: 0.06, // +/- 6% skill adjustment chasing the player
-  rubberRange: 620, // px of progress gap for a full-strength band
-  avoidRadius: 54, // start steering around a car this close ahead
-};
-
-// Touch controls (only shown once a touch is seen).
-export const TOUCH = {
-  buttonSize: 104, // steering buttons are 104 px squares in the corners
-  steerEngage: 5.0, // steering ramps toward full lock at this rate /s
-  steerRelease: 7.5, // and returns to centre at this rate /s
-  highSpeedFade: 0.15, // steering loses up to 15% authority at top speed
-  sandTopFactor: 0.62, // gentler sand penalty than the keyboard game
-};
-
-// Countdown and banner timing.
-export const COUNTDOWN_STEP = 0.78; // seconds per count (3, 2, 1, GO)
-export const BANNER_TIME = 1.6; // FINAL LAP / checkpoint flashes
-
-// Shared text styles.
-export const FONT = "'Trebuchet MS', 'Segoe UI', Verdana, sans-serif";
-export const FONT_DISPLAY = "'Arial Black', 'Trebuchet MS', sans-serif";
+export const FONT = '"Arial Black", "Segoe UI", system-ui, sans-serif';
+export const FONT_BODY = '"Segoe UI", system-ui, Arial, sans-serif';

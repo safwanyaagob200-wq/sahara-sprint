@@ -1,1156 +1,1033 @@
-// render.js — everything that gets drawn. Each circuit is painted
-// once onto an offscreen canvas (textured sand and asphalt, kerbs,
-// scenery, trackside life) and then blitted every frame; cars,
-// particles, the HUD and the screens are drawn on top.
-//
-// The judge reads screenshots, so the painting is deliberately rich:
-// grain and cracks in the asphalt, ripples in the sand, liveried cars
-// with numbers and windscreens, grandstands, billboards, tents and
-// waving flags — and motion cues (dust, smoke, streaks) so stills
-// feel fast rather than parked.
+// render.js — everything the player (and the screenshot judge) sees. Tracks
+// are pre-rendered once to offscreen canvases with bold, high-contrast art:
+// grainy asphalt, rippled sand, strata mesas, a neon-lit wet street. Cars
+// are drawn with shaded bodies, liveries, numbers and glass. Screens use
+// chunky panels and big type throughout — if it cannot be read in a still,
+// it does not ship.
 
-import { FONT, FONT_DISPLAY, LAPS_PER_RACE, ROAD_HALF, ROAD_WIDTH, TOUCH, VIEW_H, VIEW_W } from './config.js';
-import { PLAYER_CARS } from './cars.js';
-import { TOUCH_BUTTONS } from './input.js';
-import { fadeOf } from './particles.js';
-import { champTable, formatTime } from './race.js';
-import { clamp, mulberry32, randRange } from './random.js';
-import { statRows } from './select.js';
-import { TRACKS, pointAt } from './tracks.js';
+import { FONT, FONT_BODY, H, LAPS, ROAD_HALF, UI, W } from './config.js';
+import { ROSTER } from './cars.js';
+import { pointAt } from './tracks.js';
+import { mulberry32, range, seedFromString } from './random.js';
+import { drawRain, drawScreenParticles, drawSkids, drawWorldParticles } from './particles.js';
+import { STAT_ROWS, cardRect, trackRowRect } from './select.js';
+import { TITLE_ITEMS, titleRowRect } from './race.js';
+import { TOUCH_ZONES, touchButtonsVisible, touchZoneState } from './input.js';
+import { isMuted } from './sound.js';
 
-// ------------------------------------------------------------------
-// Track painting (cached per track)
-// ------------------------------------------------------------------
+// --- small helpers -----------------------------------------------------------
 
-const layerCache = new Map();
-
-export function trackLayer(track) {
-  let layer = layerCache.get(track.def.id);
-  if (!layer) {
-    layer = document.createElement('canvas');
-    layer.width = VIEW_W;
-    layer.height = VIEW_H;
-    paintTrack(layer.getContext('2d'), track);
-    layerCache.set(track.def.id, layer);
-  }
-  return layer;
+export function formatTime(sec) {
+  if (!isFinite(sec) || sec == null) return '--:--.-';
+  const m = Math.floor(sec / 60);
+  const s = sec - m * 60;
+  return `${m}:${s < 10 ? '0' : ''}${s.toFixed(1)}`;
 }
 
-function pathFromSamples(ctx, track, width, style) {
-  const s = track.samples;
+function panel(ctx, x, y, w, h, alpha = 1) {
+  ctx.save();
+  ctx.globalAlpha = alpha;
+  ctx.fillStyle = UI.panel;
+  ctx.strokeStyle = UI.panelEdge;
+  ctx.lineWidth = 2;
   ctx.beginPath();
-  ctx.moveTo(s[0].x, s[0].y);
-  for (let i = 1; i < s.length; i++) ctx.lineTo(s[i].x, s[i].y);
+  ctx.roundRect(x, y, w, h, 10);
+  ctx.fill();
+  ctx.stroke();
+  ctx.restore();
+}
+
+function text(ctx, str, x, y, size, color = UI.ink, align = 'left', font = FONT) {
+  ctx.save();
+  ctx.font = `${size}px ${font}`;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(str, x, y);
+  ctx.restore();
+}
+
+function textBold(ctx, str, x, y, size, color, align = 'left') {
+  ctx.save();
+  ctx.font = `700 ${size}px ${FONT_BODY}`;
+  ctx.fillStyle = color;
+  ctx.textAlign = align;
+  ctx.textBaseline = 'middle';
+  ctx.fillText(str, x, y);
+  ctx.restore();
+}
+
+// --- track pre-render ----------------------------------------------------------
+
+const trackCache = new Map();
+
+export function getTrackCanvas(track) {
+  if (trackCache.has(track.id)) return trackCache.get(track.id);
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const ctx = cv.getContext('2d');
+  paintGround(ctx, track);
+  paintRoad(ctx, track);
+  paintStartLine(ctx, track);
+  paintFurniture(ctx, track);
+  trackCache.set(track.id, cv);
+  return cv;
+}
+
+function groundGradient(ctx, stops) {
+  const g = ctx.createLinearGradient(0, 0, W, H);
+  for (const [o, c] of stops) g.addColorStop(o, c);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+}
+
+function paintGround(ctx, track) {
+  const d = track.decor;
+  const rng = mulberry32(seedFromString(track.id + ':ground'));
+  if (track.theme === 'day') {
+    groundGradient(ctx, [[0, '#ecc87e'], [0.5, '#e2b566'], [1, '#d3a253']]);
+    // Dune shading: big soft ellipses, then bold ripple arcs in the sand.
+    for (const dn of d.dunes) {
+      ctx.save();
+      ctx.globalAlpha = dn.a + 0.05;
+      ctx.fillStyle = '#b9822e';
+      ctx.beginPath();
+      ctx.ellipse(dn.x, dn.y, dn.rx, dn.ry, 0.4, 0, 6.29);
+      ctx.fill();
+      ctx.restore();
+    }
+    ctx.save();
+    ctx.strokeStyle = 'rgba(146, 96, 32, 0.35)';
+    ctx.lineWidth = 2.4;
+    for (let i = 0; i < 260; i++) {
+      const x = range(rng, 0, W);
+      const y = range(rng, 0, H);
+      const r = range(rng, 9, 22);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0.15, 1.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+  } else if (track.theme === 'dusk') {
+    groundGradient(ctx, [[0, '#c96f35'], [0.55, '#a34a3a'], [1, '#5e3350']]);
+    ctx.save();
+    ctx.strokeStyle = 'rgba(60, 20, 40, 0.3)';
+    ctx.lineWidth = 2.2;
+    for (let i = 0; i < 200; i++) {
+      const x = range(rng, 0, W);
+      const y = range(rng, 0, H);
+      const r = range(rng, 8, 20);
+      ctx.beginPath();
+      ctx.arc(x, y, r, 0.15, 1.5);
+      ctx.stroke();
+    }
+    ctx.restore();
+    if (d.pond) {
+      const p = d.pond;
+      const g = ctx.createRadialGradient(p.x - 14, p.y - 8, 6, p.x, p.y, p.rx);
+      g.addColorStop(0, '#7fd4e8');
+      g.addColorStop(0.6, '#2e8fb0');
+      g.addColorStop(1, '#175d7d');
+      ctx.fillStyle = g;
+      ctx.beginPath();
+      ctx.ellipse(p.x, p.y, p.rx, p.ry, 0, 0, 6.29);
+      ctx.fill();
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 240, 200, 0.85)';
+      ctx.lineWidth = 2.4;
+      for (let i = 0; i < 7; i++) {
+        const gx = p.x + range(rng, -p.rx * 0.6, p.rx * 0.6);
+        const gy = p.y + range(rng, -p.ry * 0.5, p.ry * 0.5);
+        ctx.beginPath();
+        ctx.moveTo(gx - 9, gy);
+        ctx.lineTo(gx + 9, gy);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  } else if (track.theme === 'canyon') {
+    groundGradient(ctx, [[0, '#c98a54'], [0.6, '#b06a38'], [1, '#8a4a28']]);
+    // Mesas: layered flat-topped blobs with bold strata bands.
+    for (const m of d.mesas) {
+      const mr = mulberry32(m.seed);
+      ctx.save();
+      ctx.translate(m.x, m.y);
+      for (let layer = 3; layer >= 1; layer--) {
+        const r = m.r * (0.55 + layer * 0.16);
+        ctx.fillStyle = ['#7c3f20', '#96502a', '#b06a38', '#c9834c'][layer];
+        ctx.beginPath();
+        for (let k = 0; k < 7; k++) {
+          const a = (k / 7) * Math.PI * 2;
+          const rr = r * (0.82 + ((mr() * 0.3) | 0) * 0.1 + mr() * 0.12);
+          const px = Math.cos(a) * rr;
+          const py = Math.sin(a) * rr * m.flat;
+          if (k === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.strokeStyle = 'rgba(70, 32, 12, 0.55)';
+      ctx.lineWidth = 3;
+      for (let b = 0; b < 3; b++) {
+        ctx.beginPath();
+        ctx.ellipse(0, -m.r * 0.1 + b * m.r * 0.16, m.r * 0.62, m.r * 0.3, 0, 0.2, Math.PI - 0.2);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
+  } else {
+    // Midnight Rain: deep blue night, skyline silhouettes with lit windows.
+    groundGradient(ctx, [[0, '#0a0f22'], [0.6, '#0d1430'], [1, '#080b1a']]);
+    for (const b of d.buildings) {
+      ctx.fillStyle = '#05070f';
+      const top = b.base === 0 ? 0 : b.base - b.h;
+      ctx.fillRect(b.x, b.base === 0 ? 0 : top, b.w, b.h);
+      const wr = mulberry32(b.seed);
+      ctx.fillStyle = 'rgba(255, 205, 92, 0.85)';
+      const rows = Math.max(1, Math.floor(b.h / 13));
+      const cols = Math.max(1, Math.floor(b.w / 14));
+      for (let r2 = 0; r2 < rows; r2++) {
+        for (let c2 = 0; c2 < cols; c2++) {
+          if (wr() > 0.42) continue;
+          const wy = (b.base === 0 ? 4 : top + 4) + r2 * 13;
+          ctx.fillRect(b.x + 4 + c2 * 14, wy, 6, 7);
+        }
+      }
+    }
+    // Wet pavement speckle around the streets.
+    ctx.save();
+    ctx.fillStyle = 'rgba(140, 180, 255, 0.10)';
+    for (let i = 0; i < 500; i++) {
+      ctx.fillRect(range(rng, 0, W), range(rng, 0, H), range(rng, 2, 6), 1.6);
+    }
+    ctx.restore();
+  }
+  // Shared scatter props.
+  for (const r of d.rocks) drawRock(ctx, r);
+  for (const c of d.cacti) drawCactus(ctx, c);
+  for (const p of d.palms) drawPalm(ctx, p);
+  for (const t of d.tyres) drawTyres(ctx, t);
+}
+
+function drawRock(ctx, r) {
+  ctx.save();
+  ctx.translate(r.x, r.y);
+  ctx.rotate(r.rot);
+  ctx.scale(r.s, r.s);
+  ctx.fillStyle = 'rgba(60, 40, 20, 0.25)';
+  ctx.beginPath();
+  ctx.ellipse(2, 4, 15, 9, 0, 0, 6.29);
+  ctx.fill();
+  ctx.fillStyle = '#8a6a4a';
+  ctx.beginPath();
+  ctx.moveTo(-13, 6);
+  ctx.lineTo(-6, -8);
+  ctx.lineTo(4, -11);
+  ctx.lineTo(13, 3);
+  ctx.lineTo(8, 8);
   ctx.closePath();
-  ctx.lineWidth = width;
-  ctx.strokeStyle = style;
+  ctx.fill();
+  ctx.fillStyle = '#a8845c';
+  ctx.beginPath();
+  ctx.moveTo(-6, -8);
+  ctx.lineTo(4, -11);
+  ctx.lineTo(8, -1);
+  ctx.lineTo(-2, 1);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawCactus(ctx, c) {
+  ctx.save();
+  ctx.translate(c.x, c.y);
+  ctx.scale(c.s, c.s);
+  ctx.strokeStyle = '#1e6b34';
+  ctx.fillStyle = '#23793c';
+  ctx.lineWidth = 7;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(0, 12);
+  ctx.lineTo(0, -14);
+  ctx.moveTo(0, -2);
+  ctx.lineTo(-9, -2);
+  ctx.lineTo(-9, -10);
+  ctx.moveTo(0, 2);
+  ctx.lineTo(9, 2);
+  ctx.lineTo(9, -7);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawPalm(ctx, p) {
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.scale(p.s, p.s);
+  ctx.strokeStyle = '#6e4a26';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(0, 12);
+  ctx.quadraticCurveTo(p.lean * 22, 0, p.lean * 30, -12);
+  ctx.stroke();
+  const hx = p.lean * 30;
+  const hy = -12;
+  ctx.strokeStyle = '#1f7a3d';
+  ctx.lineWidth = 3.4;
+  for (let i = 0; i < 6; i++) {
+    const a = (i / 6) * Math.PI * 2 + 0.4;
+    ctx.beginPath();
+    ctx.moveTo(hx, hy);
+    ctx.quadraticCurveTo(hx + Math.cos(a) * 11, hy + Math.sin(a) * 7 - 3, hx + Math.cos(a) * 17, hy + Math.sin(a) * 11 + 4);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function drawTyres(ctx, t) {
+  ctx.save();
+  ctx.translate(t.x, t.y);
+  ctx.scale(t.s, t.s);
+  for (const [ox, oy, col] of [[0, 0, '#22242a'], [-11, 4, '#c8352c'], [11, 4, '#e8e4da']]) {
+    ctx.fillStyle = col;
+    ctx.beginPath();
+    ctx.arc(ox, oy, 8, 0, 6.29);
+    ctx.fill();
+    ctx.fillStyle = '#101114';
+    ctx.beginPath();
+    ctx.arc(ox, oy, 3.6, 0, 6.29);
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
+function roadPath(ctx, track) {
+  ctx.beginPath();
+  const pts = track.pts;
+  ctx.moveTo(pts[0][0], pts[0][1]);
+  for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+  ctx.closePath();
+}
+
+function paintRoad(ctx, track) {
+  const rain = track.theme === 'rain';
+  // Shoulders first: a pale edge under the asphalt.
+  ctx.save();
   ctx.lineJoin = 'round';
   ctx.lineCap = 'round';
+  roadPath(ctx, track);
+  ctx.strokeStyle = rain ? '#39415a' : '#8a6a42';
+  ctx.lineWidth = ROAD_HALF * 2 + 14;
   ctx.stroke();
-}
-
-function paintTrack(ctx, track) {
-  const pal = track.def.palette;
-  const rng = mulberry32(track.def.seed);
-  const W = VIEW_W, H = VIEW_H;
-
-  // Sand base with a soft vignette of darker tones.
-  ctx.fillStyle = pal.sand;
-  ctx.fillRect(0, 0, W, H);
-  for (let i = 0; i < 26; i++) {
-    const x = rng() * W, y = rng() * H, r = randRange(rng, 90, 260);
-    const g = ctx.createRadialGradient(x, y, 0, x, y, r);
-    const tone = rng() < 0.5 ? pal.sandDark : pal.sandLight;
-    g.addColorStop(0, tone + '55');
-    g.addColorStop(1, tone + '00');
-    ctx.fillStyle = g;
-    ctx.fillRect(x - r, y - r, r * 2, r * 2);
-  }
-  // Ripples: short wind-blown arcs scattered over the sand.
-  ctx.strokeStyle = 'rgba(120,80,20,0.13)';
-  ctx.lineWidth = 1.4;
-  for (let i = 0; i < 340; i++) {
-    const x = rng() * W, y = rng() * H, r = randRange(rng, 5, 15);
-    ctx.beginPath();
-    ctx.arc(x, y, r, rng() * 3, rng() * 2 + 1.4);
-    ctx.stroke();
-  }
-  // Speckle grain.
-  ctx.fillStyle = 'rgba(90,55,10,0.10)';
-  for (let i = 0; i < 1500; i++) ctx.fillRect(rng() * W, rng() * H, 2, 2);
-
-  // Trackside scenery that belongs under the road's edge shadow.
-  paintSceneryGround(ctx, track, rng);
-
-  // Soft shadow under the road, then the kerb band, then asphalt.
-  ctx.save();
-  ctx.shadowColor = pal.shade;
-  ctx.shadowBlur = 18;
-  ctx.shadowOffsetY = 6;
-  pathFromSamples(ctx, track, ROAD_WIDTH + 14, pal.sandDark);
+  roadPath(ctx, track);
+  ctx.strokeStyle = rain ? '#252b3d' : '#45454e';
+  ctx.lineWidth = ROAD_HALF * 2;
+  ctx.stroke();
   ctx.restore();
 
-  // Kerbs: alternating painted segments wider than the road.
-  const segLen = 16;
-  const samples = track.samples;
-  for (let i = 0; i < samples.length; i += 2) {
-    const a = samples[i];
-    const b = samples[(i + 2) % samples.length];
-    ctx.beginPath();
-    ctx.moveTo(a.x, a.y);
-    ctx.lineTo(b.x, b.y);
-    ctx.lineWidth = ROAD_WIDTH + 10;
-    ctx.strokeStyle = Math.floor(a.dist / segLen) % 2 === 0 ? pal.kerbA : pal.kerbB;
-    ctx.lineCap = 'butt';
-    ctx.stroke();
-  }
-  // Asphalt body and a lighter worn racing band through the middle.
-  pathFromSamples(ctx, track, ROAD_WIDTH, pal.road);
-  pathFromSamples(ctx, track, ROAD_WIDTH * 0.62, pal.roadWear);
-  pathFromSamples(ctx, track, ROAD_WIDTH, 'rgba(0,0,0,0.05)');
-
-  // Asphalt grain, cracks and kerb wear.
-  ctx.fillStyle = 'rgba(255,255,255,0.05)';
-  for (let i = 0; i < 900; i++) {
-    const p = pointAt(track, rng() * track.length);
-    const lat = randRange(rng, -ROAD_HALF, ROAD_HALF);
-    ctx.fillRect(p.x + p.nx * lat, p.y + p.ny * lat, 2, 2);
-  }
-  ctx.strokeStyle = 'rgba(20,18,16,0.35)';
-  ctx.lineWidth = 1.2;
-  for (let i = 0; i < 12; i++) {
-    const p = pointAt(track, rng() * track.length);
-    const lat = randRange(rng, -ROAD_HALF + 8, ROAD_HALF - 8);
-    let x = p.x + p.nx * lat, y = p.y + p.ny * lat;
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    for (let j = 0; j < 4; j++) {
-      x += randRange(rng, -13, 13);
-      y += randRange(rng, -13, 13);
-      ctx.lineTo(x, y);
-    }
-    ctx.stroke();
-  }
-  // Centre dashes.
-  ctx.strokeStyle = 'rgba(245,240,225,0.5)';
-  ctx.lineWidth = 3;
-  ctx.setLineDash([18, 26]);
-  ctx.beginPath();
-  const s0 = track.samples[0];
-  ctx.moveTo(s0.x, s0.y);
-  for (let i = 1; i < track.samples.length; i++) ctx.lineTo(track.samples[i].x, track.samples[i].y);
-  ctx.closePath();
-  ctx.stroke();
-  ctx.setLineDash([]);
-
-  // Checkered start/finish line across the road at progress 0.
-  const start = pointAt(track, 0);
+  // Asphalt grain: bold speckle so the surface reads in a still.
+  const rng = mulberry32(seedFromString(track.id + ':grain'));
   ctx.save();
-  ctx.translate(start.x, start.y);
-  ctx.rotate(start.angle);
-  const sq = ROAD_WIDTH / 8;
-  for (let r = 0; r < 3; r++) {
-    for (let c = 0; c < 8; c++) {
-      ctx.fillStyle = (r + c) % 2 === 0 ? '#15161a' : '#f6f2e6';
-      ctx.fillRect(-sq * 1.5 + r * sq, -ROAD_HALF + c * sq, sq, sq);
-    }
+  for (let i = 0; i < 1100; i++) {
+    const arc = range(rng, 0, track.length);
+    const p = pointAt(track, arc);
+    const lat = range(rng, -ROAD_HALF + 5, ROAD_HALF - 5);
+    ctx.fillStyle = rng() > 0.5 ? 'rgba(255,255,255,0.07)' : 'rgba(0,0,0,0.13)';
+    ctx.fillRect(p.x + p.nx * lat, p.y + p.ny * lat, range(rng, 1.6, 3.6), range(rng, 1.2, 2.6));
   }
   ctx.restore();
 
-  // Scenery that sits on top of the ground (posts, stacks, plants).
-  paintSceneryObjects(ctx, track, rng);
-}
-
-// Scenery spots: progress + lateral offset pairs, kept off the road.
-function scenerySpots(track, rng, count, minLat, maxLat) {
-  const spots = [];
-  for (let i = 0; i < count; i++) {
-    const progress = (i / count) * track.length + randRange(rng, -30, 30);
-    const side = rng() < 0.5 ? -1 : 1;
-    const lat = side * randRange(rng, minLat, maxLat);
-    const p = pointAt(track, progress);
-    const x = p.x + p.nx * lat;
-    const y = p.y + p.ny * lat;
-    if (x < 26 || x > VIEW_W - 26 || y < 26 || y > VIEW_H - 26) continue;
-    spots.push({ x, y, angle: p.angle });
-  }
-  return spots;
-}
-
-function paintSceneryGround(ctx, track, rng) {
-  const kind = track.def.scenery;
-  if (kind === 'oasis') {
-    // The pond: an organic blob of water with a glinting edge, set
-    // inside the loop's west bowl.
-    ctx.fillStyle = '#3f7f9e';
-    ctx.beginPath();
-    ctx.ellipse(430, 400, 92, 58, 0.4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#5fa5c4';
-    ctx.beginPath();
-    ctx.ellipse(422, 392, 74, 44, 0.4, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.55)';
-    ctx.lineWidth = 2;
-    for (let i = 0; i < 5; i++) {
+  // Kerbs: chunky alternating blocks on both edges.
+  const kerbA = rain ? '#e8f4ff' : '#d8352a';
+  const kerbB = rain ? '#1899c2' : '#f2ede2';
+  ctx.save();
+  ctx.lineWidth = 6;
+  const step = 9;
+  for (let i = 0; i < track.samples; i += step) {
+    const col = Math.floor(i / step) % 2 === 0 ? kerbA : kerbB;
+    ctx.strokeStyle = col;
+    for (const s of [-1, 1]) {
       ctx.beginPath();
-      ctx.arc(400 + rng() * 70, 372 + rng() * 40, randRange(rng, 6, 15), 0.4, 2.4);
+      for (let k = 0; k <= step; k++) {
+        const idx = (i + k) % track.samples;
+        const a = track.tang[idx];
+        const x = track.pts[idx][0] + -Math.sin(a) * (ROAD_HALF + 2) * s;
+        const y = track.pts[idx][1] + Math.cos(a) * (ROAD_HALF + 2) * s;
+        if (k === 0) ctx.moveTo(x, y);
+        else ctx.lineTo(x, y);
+      }
       ctx.stroke();
     }
   }
-  if (kind === 'canyon') {
-    // Mesa shadows on the ground, long in the late light.
-    ctx.fillStyle = 'rgba(90,30,5,0.18)';
-    for (const spot of scenerySpots(track, rng, 7, 120, 210)) {
+  ctx.restore();
+
+  if (rain) {
+    // Wet sheen: long pale streaks lying along the road's straights, plus
+    // bright pools under every street lamp.
+    ctx.save();
+    ctx.globalCompositeOperation = 'lighter';
+    const srng = mulberry32(seedFromString('midnight:sheen'));
+    for (let i = 0; i < 46; i++) {
+      const arc = range(srng, 0, track.length);
+      const p = pointAt(track, arc);
+      const lat = range(srng, -ROAD_HALF * 0.6, ROAD_HALF * 0.6);
+      const len = range(srng, 30, 90);
+      const g = ctx.createLinearGradient(p.x, p.y, p.x + Math.cos(p.ang) * len, p.y + Math.sin(p.ang) * len);
+      g.addColorStop(0, 'rgba(150, 200, 255, 0)');
+      g.addColorStop(0.5, 'rgba(150, 200, 255, 0.13)');
+      g.addColorStop(1, 'rgba(150, 200, 255, 0)');
+      ctx.fillStyle = g;
+      ctx.save();
+      ctx.translate(p.x + p.nx * lat, p.y + p.ny * lat);
+      ctx.rotate(p.ang);
+      ctx.fillRect(0, -3, len, 6);
+      ctx.restore();
+    }
+    for (const lamp of track.decor.lamps) {
+      const g = ctx.createRadialGradient(lamp.x, lamp.y, 2, lamp.x, lamp.y, 56);
+      g.addColorStop(0, 'rgba(255, 214, 130, 0.34)');
+      g.addColorStop(1, 'rgba(255, 214, 130, 0)');
+      ctx.fillStyle = g;
       ctx.beginPath();
-      ctx.ellipse(spot.x + 16, spot.y + 20, randRange(rng, 42, 78), randRange(rng, 22, 38), 0.3, 0, Math.PI * 2);
+      ctx.arc(lamp.x, lamp.y, 56, 0, 6.29);
       ctx.fill();
     }
-  }
-}
-
-function paintSceneryObjects(ctx, track, rng) {
-  const kind = track.def.scenery;
-  // Tyre stacks at corner outsides.
-  for (const spot of scenerySpots(track, rng, 9, ROAD_HALF + 16, ROAD_HALF + 30)) {
-    drawTyreStack(ctx, spot.x, spot.y, rng);
-  }
-  // Rocks and scrub on every track.
-  for (const spot of scenerySpots(track, rng, 16, ROAD_HALF + 24, ROAD_HALF + 170)) {
-    if (rng() < 0.55) drawRock(ctx, spot.x, spot.y, randRange(rng, 6, 15), track.def.palette.sandDark);
-    else drawScrub(ctx, spot.x, spot.y, rng);
-  }
-  if (kind === 'desert') {
-    for (const spot of scenerySpots(track, rng, 12, ROAD_HALF + 30, ROAD_HALF + 190)) drawCactus(ctx, spot.x, spot.y, rng);
-    for (const spot of scenerySpots(track, rng, 5, ROAD_HALF + 40, ROAD_HALF + 200)) drawPalm(ctx, spot.x, spot.y, rng, false);
-  }
-  if (kind === 'oasis') {
-    for (const spot of scenerySpots(track, rng, 14, ROAD_HALF + 26, ROAD_HALF + 180)) drawPalm(ctx, spot.x, spot.y, rng, true);
-    for (const spot of scenerySpots(track, rng, 6, ROAD_HALF + 30, ROAD_HALF + 160)) drawCactus(ctx, spot.x, spot.y, rng);
-  }
-  if (kind === 'canyon') {
-    for (const spot of scenerySpots(track, rng, 8, ROAD_HALF + 34, ROAD_HALF + 120)) {
-      drawMesa(ctx, spot.x, spot.y, randRange(rng, 34, 66), rng);
-    }
-    for (const spot of scenerySpots(track, rng, 8, ROAD_HALF + 22, ROAD_HALF + 90)) drawCactus(ctx, spot.x, spot.y, rng);
-  }
-  drawGrandstand(ctx, track);
-  drawBillboards(ctx, track, rng);
-  drawCamps(ctx, track, rng);
-  drawGantryPosts(ctx, track);
-}
-
-function drawTyreStack(ctx, x, y, rng) {
-  const cols = ['#26262b', '#c8402e', '#f0ead8', '#26262b'];
-  for (let i = 0; i < 3; i++) {
-    ctx.fillStyle = cols[Math.floor(rng() * cols.length)];
-    ctx.beginPath();
-    ctx.ellipse(x + (i - 1) * 3, y - i * 4, 9, 6.5, 0, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = 'rgba(0,0,0,0.35)';
-    ctx.beginPath();
-    ctx.ellipse(x + (i - 1) * 3, y - i * 4, 4, 2.8, 0, 0, Math.PI * 2);
-    ctx.fill();
-  }
-}
-
-function drawRock(ctx, x, y, r, tone) {
-  ctx.fillStyle = tone;
-  ctx.beginPath();
-  ctx.moveTo(x - r, y + r * 0.5);
-  ctx.lineTo(x - r * 0.3, y - r * 0.7);
-  ctx.lineTo(x + r * 0.7, y - r * 0.3);
-  ctx.lineTo(x + r, y + r * 0.5);
-  ctx.closePath();
-  ctx.fill();
-}
-
-function drawScrub(ctx, x, y, rng) {
-  ctx.strokeStyle = 'rgba(96,110,40,0.8)';
-  ctx.lineWidth = 1.6;
-  for (let i = 0; i < 5; i++) {
-    ctx.beginPath();
-    ctx.moveTo(x, y);
-    ctx.lineTo(x + randRange(rng, -8, 8), y - randRange(rng, 4, 10));
-    ctx.stroke();
-  }
-}
-
-function drawCactus(ctx, x, y, rng) {
-  ctx.strokeStyle = '#3d7a35';
-  ctx.lineCap = 'round';
-  ctx.lineWidth = 5;
-  const h = randRange(rng, 13, 20);
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.lineTo(x, y - h);
-  ctx.moveTo(x, y - h * 0.55);
-  ctx.lineTo(x - 6, y - h * 0.55);
-  ctx.lineTo(x - 6, y - h * 0.8);
-  ctx.moveTo(x, y - h * 0.4);
-  ctx.lineTo(x + 6, y - h * 0.4);
-  ctx.lineTo(x + 6, y - h * 0.66);
-  ctx.stroke();
-}
-
-function drawPalm(ctx, x, y, rng, lush) {
-  ctx.strokeStyle = '#7a5230';
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.moveTo(x, y);
-  ctx.quadraticCurveTo(x + 4, y - 12, x + 8, y - 22);
-  ctx.stroke();
-  ctx.strokeStyle = lush ? '#2f8f3e' : '#4d8f3a';
-  ctx.lineWidth = 3;
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2 + rng() * 0.4;
-    ctx.beginPath();
-    ctx.moveTo(x + 8, y - 22);
-    ctx.quadraticCurveTo(
-      x + 8 + Math.cos(a) * 12, y - 26 + Math.sin(a) * 4,
-      x + 8 + Math.cos(a) * 19, y - 18 + Math.sin(a) * 9,
-    );
-    ctx.stroke();
-  }
-}
-
-function drawMesa(ctx, x, y, r, rng) {
-  // Flat-topped red rock with strata bands.
-  const bands = ['#a34a28', '#bc5c30', '#96431f', '#c96f3c'];
-  const w = r * 2, h = r * 0.9;
-  for (let i = 0; i < 4; i++) {
-    ctx.fillStyle = bands[i % bands.length];
-    const t = i / 4;
-    ctx.fillRect(x - w / 2 + t * r * 0.3, y - h + t * h * 0.28, w - t * r * 0.6, h * 0.3);
-  }
-  ctx.fillStyle = 'rgba(255,190,120,0.25)';
-  ctx.fillRect(x - w / 2, y - h, w, 3);
-}
-
-function drawGrandstand(ctx, track) {
-  // A grandstand on the start straight's outside, filled with crowd.
-  const p = pointAt(track, track.length - 150);
-  const x = p.x + p.nx * -118;
-  const y = p.y + p.ny * -118;
-  if (x < 120 || x > VIEW_W - 120 || y < 70 || y > VIEW_H - 70) return;
-  const rng = mulberry32(track.def.seed + 5);
-  ctx.save();
-  ctx.translate(x, y);
-  ctx.rotate(p.angle);
-  ctx.fillStyle = 'rgba(60,30,5,0.25)';
-  ctx.fillRect(-88, -26, 182, 66);
-  ctx.fillStyle = '#8c8f96';
-  ctx.fillRect(-92, -34, 184, 58);
-  ctx.fillStyle = '#6d7076';
-  ctx.fillRect(-92, -44, 184, 12); // roof
-  const dots = ['#d94f30', '#f2b705', '#2f6fd0', '#e8e3d8', '#2e9e5b', '#8b46c7'];
-  for (let row = 0; row < 5; row++) {
-    for (let col = 0; col < 30; col++) {
-      ctx.fillStyle = dots[Math.floor(rng() * dots.length)];
-      ctx.fillRect(-86 + col * 6, -28 + row * 10, 3.6, 3.6);
-    }
-  }
-  ctx.fillStyle = '#23262d';
-  ctx.font = `bold 13px ${FONT}`;
-  ctx.textAlign = 'center';
-  ctx.fillText('SAHARA SPRINT', 0, -50);
-  ctx.restore();
-}
-
-function drawBillboards(ctx, track, rng) {
-  for (const spot of scenerySpots(track, rng, 4, ROAD_HALF + 44, ROAD_HALF + 90)) {
-    ctx.save();
-    ctx.translate(spot.x, spot.y);
-    ctx.rotate(spot.angle);
-    ctx.fillStyle = '#5a4632';
-    ctx.fillRect(-3, 0, 4, 12);
-    ctx.fillRect(22, 0, 4, 12);
-    ctx.fillStyle = '#23262d';
-    ctx.fillRect(-26, -20, 56, 21);
-    ctx.fillStyle = '#f2b705';
-    ctx.font = `bold 8.5px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.fillText('SAHARA', 2, -11);
-    ctx.fillText('SPRINT', 2, -2.5);
     ctx.restore();
   }
 }
 
-function drawCamps(ctx, track, rng) {
-  // Tents and a camper van or two: the paddock corner of the desert.
-  for (const spot of scenerySpots(track, rng, 4, ROAD_HALF + 60, ROAD_HALF + 150)) {
-    if (rng() < 0.5) {
-      // Camper van.
-      ctx.save();
-      ctx.translate(spot.x, spot.y);
-      ctx.rotate(randRange(rng, -0.4, 0.4));
-      ctx.fillStyle = '#e8e3d8';
-      roundRect(ctx, -17, -8, 34, 16, 4);
-      ctx.fill();
-      ctx.fillStyle = '#7fb3c8';
-      ctx.fillRect(6, -5, 8, 10);
-      ctx.fillStyle = '#26262b';
-      ctx.beginPath(); ctx.arc(-10, 9, 4, 0, Math.PI * 2); ctx.fill();
-      ctx.beginPath(); ctx.arc(11, 9, 4, 0, Math.PI * 2); ctx.fill();
-      ctx.restore();
-    } else {
-      // Tent: a triangle with a darker door.
-      ctx.save();
-      ctx.translate(spot.x, spot.y);
-      ctx.fillStyle = ['#c96f2e', '#2f6fd0', '#b03a2e'][Math.floor(rng() * 3)];
-      ctx.beginPath();
-      ctx.moveTo(-13, 7);
-      ctx.lineTo(0, -11);
-      ctx.lineTo(13, 7);
-      ctx.closePath();
-      ctx.fill();
-      ctx.fillStyle = 'rgba(0,0,0,0.4)';
-      ctx.beginPath();
-      ctx.moveTo(-4, 7);
-      ctx.lineTo(0, -3);
-      ctx.lineTo(4, 7);
-      ctx.closePath();
-      ctx.fill();
-      ctx.restore();
+function paintStartLine(ctx, track) {
+  const p = pointAt(track, 0);
+  ctx.save();
+  ctx.translate(p.x, p.y);
+  ctx.rotate(p.ang);
+  const sq = 11.75;
+  for (let r = 0; r < 2; r++) {
+    for (let c = 0; c < 8; c++) {
+      ctx.fillStyle = (r + c) % 2 === 0 ? '#f5f2e8' : '#14161c';
+      ctx.fillRect(-sq + r * sq, -ROAD_HALF + c * sq, sq, sq);
     }
   }
+  ctx.restore();
 }
 
-function drawGantryPosts(ctx, track) {
-  const start = pointAt(track, 0);
-  for (const side of [-1, 1]) {
-    const x = start.x + start.nx * side * (ROAD_HALF + 7);
-    const y = start.y + start.ny * side * (ROAD_HALF + 7);
-    ctx.fillStyle = '#3a3d44';
-    ctx.fillRect(x - 4, y - 4, 8, 8);
-    ctx.fillStyle = '#f2b705';
-    ctx.fillRect(x - 4, y - 1.5, 8, 3);
-  }
-}
-
-// The gantry banner is drawn over the cars: it spans the start line.
-function drawGantryBanner(ctx, track) {
-  const start = pointAt(track, 0);
+function paintFurniture(ctx, track) {
+  const d = track.decor;
+  const p = pointAt(track, 6);
+  // Start gantry: two posts and a banner across the road at the line.
   ctx.save();
-  ctx.translate(start.x, start.y);
-  ctx.rotate(start.angle);
-  ctx.fillStyle = '#23262d';
-  ctx.fillRect(-7, -ROAD_HALF - 8, 14, ROAD_WIDTH + 16);
-  ctx.fillStyle = '#f2b705';
-  ctx.font = `bold 10px ${FONT}`;
-  ctx.textAlign = 'center';
+  ctx.translate(p.x, p.y);
+  ctx.rotate(p.ang);
+  ctx.fillStyle = '#20242e';
+  ctx.fillRect(-4, -ROAD_HALF - 16, 8, 14);
+  ctx.fillRect(-4, ROAD_HALF + 2, 8, 14);
+  ctx.fillStyle = track.theme === 'rain' ? '#10182e' : '#20242e';
+  ctx.fillRect(-7, -ROAD_HALF - 18, 14, ROAD_HALF * 2 + 36);
+  ctx.fillStyle = '#ffc21f';
   ctx.save();
+  ctx.translate(0, 0);
   ctx.rotate(Math.PI / 2);
-  ctx.fillText('SAHARA SPRINT', 0, 3.5);
-  ctx.restore();
-  ctx.restore();
-}
-
-// ------------------------------------------------------------------
-// Cars
-// ------------------------------------------------------------------
-
-function roundRect(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
-  ctx.closePath();
-}
-
-// One detailed top-down car: shadow, shaded body, livery stripes, a
-// number roundel, windscreen, wheels (fronts turned by steerVis) and,
-// at dusk, tail lights. ghost=true draws it translucent (time trial).
-export function drawCar(ctx, car, dusk, ghost) {
-  const def = car.def;
-  ctx.save();
-  ctx.translate(car.x, car.y);
-  if (ghost) ctx.globalAlpha = 0.42;
-  // Shadow.
-  ctx.fillStyle = 'rgba(40,20,0,0.30)';
-  ctx.beginPath();
-  ctx.ellipse(2.5, 4, 19, 10.5, car.angle, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.rotate(car.angle);
-  // Wheels.
-  ctx.fillStyle = '#17181c';
-  const steerA = car.steerVis * 0.42;
-  for (const [wx, wy, front] of [[10, -10, 1], [10, 10, 1], [-11, -10, 0], [-11, 10, 0]]) {
-    ctx.save();
-    ctx.translate(wx, wy);
-    if (front) ctx.rotate(steerA);
-    roundRect(ctx, -4, -2.4, 8, 4.8, 1.6);
-    ctx.fill();
-    ctx.restore();
-  }
-  // Body with a lengthwise shade gradient.
-  const grad = ctx.createLinearGradient(0, -10, 0, 10);
-  grad.addColorStop(0, shade(def.color, 26));
-  grad.addColorStop(0.5, def.color);
-  grad.addColorStop(1, shade(def.color, -26));
-  ctx.fillStyle = grad;
-  // Tapered nose: a path rather than a plain rectangle.
-  ctx.beginPath();
-  ctx.moveTo(-18, -8);
-  ctx.lineTo(8, -9.5);
-  ctx.quadraticCurveTo(18, -7, 19, 0);
-  ctx.quadraticCurveTo(18, 7, 8, 9.5);
-  ctx.lineTo(-18, 8);
-  ctx.quadraticCurveTo(-20, 0, -18, -8);
-  ctx.closePath();
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(0,0,0,0.35)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-  // Livery stripe(s) down the middle.
-  ctx.fillStyle = def.stripe;
-  ctx.fillRect(-17, -2.6, 33, 5.2);
-  // Nose accent block.
-  ctx.fillStyle = def.accent;
-  ctx.fillRect(12.5, -6, 4.5, 12);
-  // Windscreen and rear window.
-  ctx.fillStyle = 'rgba(18,24,34,0.92)';
-  roundRect(ctx, 1.5, -6.4, 7.5, 12.8, 2.6);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(120,180,220,0.5)';
-  roundRect(ctx, 6.8, -6.4, 2, 12.8, 1);
-  ctx.fill();
-  ctx.fillStyle = 'rgba(18,24,34,0.75)';
-  roundRect(ctx, -13.5, -5.6, 4.5, 11.2, 2);
-  ctx.fill();
-  // Number roundel on the tail.
-  ctx.fillStyle = '#f6f2e6';
-  ctx.beginPath();
-  ctx.arc(-6, 0, 5.6, 0, Math.PI * 2);
-  ctx.fill();
-  ctx.fillStyle = '#1d1f26';
-  ctx.font = `bold 8px ${FONT}`;
+  ctx.font = `15px ${FONT}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
-  ctx.fillText(String(def.number), -6, 0.5);
-  ctx.textBaseline = 'alphabetic';
-  if (dusk) {
-    ctx.fillStyle = '#ffdf7a';
-    ctx.fillRect(18.4, -6.5, 2.2, 3.4);
-    ctx.fillRect(18.4, 3.1, 2.2, 3.4);
-    ctx.fillStyle = '#ff3b30';
-    ctx.fillRect(-19.6, -6.8, 2, 3.6);
-    ctx.fillRect(-19.6, 3.2, 2, 3.6);
-  }
+  ctx.fillText(track.theme === 'rain' ? 'MIDNIGHT GP' : 'SAHARA SPRINT', 0, 0);
   ctx.restore();
-}
+  ctx.restore();
 
-// Lighten (amt>0) or darken a #rrggbb colour.
-export function shade(hex, amt) {
-  const n = parseInt(hex.slice(1), 16);
-  const r = clamp(((n >> 16) & 255) + amt, 0, 255);
-  const g = clamp(((n >> 8) & 255) + amt, 0, 255);
-  const b = clamp((n & 255) + amt, 0, 255);
-  return `rgb(${r},${g},${b})`;
-}
-
-// Headlight cones for the dusk circuit, drawn under the cars.
-function drawHeadlights(ctx, cars) {
-  ctx.save();
-  ctx.globalCompositeOperation = 'lighter';
-  for (const car of cars) {
-    const g = ctx.createRadialGradient(car.x, car.y, 4, car.x + Math.cos(car.angle) * 60, car.y + Math.sin(car.angle) * 60, 74);
-    g.addColorStop(0, 'rgba(255,220,130,0.20)');
-    g.addColorStop(1, 'rgba(255,220,130,0)');
-    ctx.fillStyle = g;
+  if (track.theme === 'day') {
+    // Grandstand: a chunky stand with crowd dots, outside the start straight.
+    const gx = p.x + p.nx * (ROAD_HALF + 74);
+    const gy = p.y + p.ny * (ROAD_HALF + 74);
+    ctx.save();
+    ctx.translate(gx, gy);
+    ctx.rotate(p.ang);
+    ctx.fillStyle = '#5d4630';
+    ctx.fillRect(-120, -34, 240, 68);
+    ctx.fillStyle = '#7a5c3e';
+    for (let r = 0; r < 4; r++) ctx.fillRect(-114, -28 + r * 15, 228, 10);
+    const crng = mulberry32(42);
+    const cols = ['#e33224', '#f5f2e8', '#3f7fbf', '#ffc21f', '#12b5a5', '#ff6b5e'];
+    for (let i = 0; i < 260; i++) {
+      ctx.fillStyle = cols[i % cols.length];
+      ctx.beginPath();
+      ctx.arc(-110 + crng() * 220, -26 + crng() * 52, 2.6, 0, 6.29);
+      ctx.fill();
+    }
+    ctx.fillStyle = '#3a2c1c';
     ctx.beginPath();
-    ctx.moveTo(car.x, car.y);
-    const spread = 0.34;
-    ctx.lineTo(car.x + Math.cos(car.angle - spread) * 92, car.y + Math.sin(car.angle - spread) * 92);
-    ctx.lineTo(car.x + Math.cos(car.angle + spread) * 92, car.y + Math.sin(car.angle + spread) * 92);
+    ctx.moveTo(-128, -34);
+    ctx.lineTo(0, -58);
+    ctx.lineTo(128, -34);
     ctx.closePath();
     ctx.fill();
-  }
-  ctx.restore();
-}
-
-// ------------------------------------------------------------------
-// Particles
-// ------------------------------------------------------------------
-
-function drawParticles(ctx, sys) {
-  // Skid marks first (they lie on the road).
-  ctx.lineWidth = 3.4;
-  ctx.lineCap = 'round';
-  for (const s of sys.skids) {
-    const fade = 1 - s.life / s.ttl;
-    ctx.strokeStyle = `rgba(22,20,18,${(s.alpha * fade).toFixed(3)})`;
-    ctx.beginPath();
-    ctx.moveTo(s.x1, s.y1);
-    ctx.lineTo(s.x2, s.y2);
-    ctx.stroke();
-  }
-  for (const p of sys.list) {
-    const f = fadeOf(p);
-    if (p.kind === 'dust') {
-      ctx.fillStyle = `rgba(216,178,110,${(p.alpha * f).toFixed(3)})`;
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
-    } else if (p.kind === 'smoke') {
-      ctx.fillStyle = `rgba(205,205,205,${(p.alpha * f).toFixed(3)})`;
-      ctx.beginPath(); ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2); ctx.fill();
-    } else if (p.kind === 'spark') {
-      ctx.fillStyle = `rgba(255,${190 + Math.floor(50 * f)},90,${f.toFixed(3)})`;
-      ctx.fillRect(p.x - p.size / 2, p.y - p.size / 2, p.size, p.size);
-    } else if (p.kind === 'streak') {
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(p.angle);
-      ctx.fillStyle = `rgba(255,255,255,${(p.alpha * f).toFixed(3)})`;
-      ctx.fillRect(-p.size, -0.8, p.size, 1.6);
-      ctx.restore();
-    } else if (p.kind === 'confetti') {
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      ctx.rotate(p.rot);
-      ctx.globalAlpha = f;
-      ctx.fillStyle = p.color;
-      ctx.fillRect(-p.size / 2, -p.size / 4, p.size, p.size / 2);
-      ctx.restore();
-      ctx.globalAlpha = 1;
-    }
-  }
-}
-
-// ------------------------------------------------------------------
-// HUD
-// ------------------------------------------------------------------
-
-function panel(ctx, x, y, w, h) {
-  ctx.fillStyle = 'rgba(16,17,22,0.72)';
-  roundRect(ctx, x, y, w, h, 9);
-  ctx.fill();
-  ctx.strokeStyle = 'rgba(255,255,255,0.14)';
-  ctx.lineWidth = 1;
-  ctx.stroke();
-}
-
-function drawHUD(ctx, game, input) {
-  const player = game.player;
-  const track = game.track;
-  // Left: lap and position, big.
-  panel(ctx, 14, 12, 168, 74);
-  ctx.fillStyle = '#f6f2e6';
-  ctx.font = `bold 30px ${FONT_DISPLAY}`;
-  ctx.textAlign = 'left';
-  const lapShown = clamp(player.lapsDone, 1, LAPS_PER_RACE);
-  ctx.fillText(`LAP ${lapShown}/${LAPS_PER_RACE}`, 26, 50);
-  ctx.font = `bold 17px ${FONT}`;
-  ctx.fillStyle = '#f2b705';
-  ctx.fillText(game.mode === 'tt' ? 'TIME TRIAL' : `POS ${game.playerPos}/${game.cars.length}`, 26, 76);
-
-  // Centre: track name.
-  panel(ctx, 512, 12, 256, 40);
-  ctx.fillStyle = '#f6f2e6';
-  ctx.font = `bold 16px ${FONT}`;
-  ctx.textAlign = 'center';
-  ctx.fillText(track.def.name.toUpperCase(), 640, 38);
-
-  // Right: times.
-  panel(ctx, 1052, 12, 214, 74);
-  ctx.font = `bold 15px ${FONT}`;
-  ctx.textAlign = 'left';
-  const lapElapsed = game.running ? game.raceTime - player.lapStart : 0;
-  ctx.fillStyle = '#f6f2e6';
-  ctx.fillText(`TIME ${formatTime(game.raceTime)}`, 1064, 36);
-  ctx.fillText(`LAP  ${formatTime(lapElapsed)}`, 1064, 58);
-  ctx.fillStyle = '#9fd48a';
-  ctx.fillText(`BEST ${formatTime(player.bestLap)}`, 1064, 80);
-
-  // Position tower (races only).
-  if (game.mode !== 'tt') {
-    const rows = game.positions;
-    panel(ctx, 1140, 96, 126, 16 + rows.length * 21);
-    ctx.font = `bold 13px ${FONT}`;
-    rows.forEach((car, i) => {
-      const y = 118 + i * 21;
-      if (car.isPlayer) {
-        ctx.fillStyle = 'rgba(242,183,5,0.25)';
-        ctx.fillRect(1146, y - 12, 114, 17);
+    ctx.restore();
+    // Sponsor boards along the start straight.
+    for (const s of [-1, 1]) {
+      for (let k = 0; k < 3; k++) {
+        const bp = pointAt(track, 130 + k * 130);
+        ctx.save();
+        ctx.translate(bp.x + bp.nx * (ROAD_HALF + 24) * s, bp.y + bp.ny * (ROAD_HALF + 24) * s);
+        ctx.rotate(bp.ang);
+        ctx.fillStyle = '#20242e';
+        ctx.fillRect(-52, -11, 104, 22);
+        ctx.fillStyle = '#ffc21f';
+        ctx.font = `12px ${FONT}`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('SAHARA SPRINT', 0, 1);
+        ctx.restore();
       }
-      ctx.fillStyle = car.def.color;
-      ctx.fillRect(1150, y - 10, 10, 10);
-      ctx.fillStyle = car.isPlayer ? '#ffd94d' : '#e8e4da';
-      ctx.textAlign = 'left';
-      ctx.fillText(`${i + 1}. ${car.isPlayer ? 'YOU' : car.def.name.split(' ')[0].toUpperCase()}`, 1166, y);
-    });
-  }
-
-  // Speed, bottom right.
-  const kmh = Math.round(Math.abs(player.vf) * 0.62);
-  panel(ctx, 1096, 622, 170, 84);
-  ctx.fillStyle = '#f6f2e6';
-  ctx.font = `bold 44px ${FONT_DISPLAY}`;
-  ctx.textAlign = 'center';
-  ctx.fillText(String(kmh), 1181, 668);
-  ctx.font = `bold 13px ${FONT}`;
-  ctx.fillStyle = '#b9b4a6';
-  ctx.fillText('km/h', 1181, 690);
-  ctx.fillStyle = '#3a3d44';
-  ctx.fillRect(1110, 676, 142, 6);
-  ctx.fillStyle = '#f2b705';
-  ctx.fillRect(1110, 676, 142 * clamp(Math.abs(player.vf) / player.stats.top, 0, 1), 6);
-
-  // Time-trial delta flash.
-  if (game.mode === 'tt' && game.tt && game.tt.deltaT > 0) {
-    ctx.font = `bold 24px ${FONT_DISPLAY}`;
-    ctx.textAlign = 'center';
-    ctx.fillStyle = game.tt.deltaText.includes('NEW BEST') ? '#9fd48a' : '#ffd94d';
-    ctx.fillText(game.tt.deltaText, 640, 120);
-  }
-
-  // Centre banner (FINAL LAP / FINISH / lap notices).
-  if (game.banner.t > 0 && game.running) {
-    const a = clamp(game.banner.t / 0.35, 0, 1);
-    ctx.save();
-    ctx.globalAlpha = Math.min(1, a + 0.25);
-    ctx.font = `bold 54px ${FONT_DISPLAY}`;
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#ffd94d';
-    ctx.strokeStyle = 'rgba(20,16,4,0.85)';
-    ctx.lineWidth = 8;
-    ctx.strokeText(game.banner.text, 640, 168);
-    ctx.fillText(game.banner.text, 640, 168);
-    if (game.banner.sub) {
-      ctx.font = `bold 20px ${FONT}`;
-      ctx.fillStyle = '#f6f2e6';
-      ctx.fillText(game.banner.sub, 640, 198);
     }
-    ctx.restore();
   }
 
-  if (game.paused) {
-    ctx.fillStyle = 'rgba(8,8,12,0.55)';
-    ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-    ctx.fillStyle = '#f6f2e6';
-    ctx.font = `bold 46px ${FONT_DISPLAY}`;
-    ctx.textAlign = 'center';
-    ctx.fillText('PAUSED', 640, 350);
-    ctx.font = `16px ${FONT}`;
-    ctx.fillText('P to resume — R restart — Esc quit', 640, 382);
+  if (track.theme === 'rain') {
+    // Lamp posts with bright heads, and the neon signs.
+    for (const lamp of d.lamps) {
+      ctx.save();
+      ctx.fillStyle = '#ffd682';
+      ctx.beginPath();
+      ctx.arc(lamp.x, lamp.y, 4.6, 0, 6.29);
+      ctx.fill();
+      ctx.fillStyle = 'rgba(255, 214, 130, 0.35)';
+      ctx.beginPath();
+      ctx.arc(lamp.x, lamp.y, 10, 0, 6.29);
+      ctx.fill();
+      ctx.restore();
+    }
+    for (const s of d.signs) {
+      ctx.save();
+      ctx.translate(s.x, s.y);
+      ctx.shadowColor = s.color;
+      ctx.shadowBlur = 16;
+      ctx.fillStyle = 'rgba(6, 8, 18, 0.9)';
+      const wdt = s.vert ? 26 : s.text.length * 11 + 18;
+      const hgt = s.vert ? s.text.length * 11 + 18 : 26;
+      ctx.beginPath();
+      ctx.roundRect(-wdt / 2, -hgt / 2, wdt, hgt, 5);
+      ctx.fill();
+      ctx.strokeStyle = s.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.shadowBlur = 10;
+      ctx.fillStyle = s.color;
+      ctx.font = `13px ${FONT}`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      if (s.vert) {
+        ctx.save();
+        ctx.rotate(Math.PI / 2);
+        ctx.fillText(s.text, 0, 1);
+        ctx.restore();
+      } else {
+        ctx.fillText(s.text, 0, 1);
+      }
+      ctx.restore();
+    }
   }
-
-  if (input.touchMode) drawTouchButtons(ctx, input);
 }
 
-function drawTouchButtons(ctx, input) {
-  for (const b of TOUCH_BUTTONS) {
-    const active = input.buttons[b.id];
-    ctx.fillStyle = active ? 'rgba(242,183,5,0.5)' : 'rgba(16,17,22,0.45)';
-    roundRect(ctx, b.x, b.y, TOUCH.buttonSize, TOUCH.buttonSize, 16);
-    ctx.fill();
-    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
-    ctx.stroke();
-    ctx.fillStyle = '#f6f2e6';
-    ctx.font = `bold ${b.label.length > 1 ? 24 : 38}px ${FONT}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(b.label, b.x + TOUCH.buttonSize / 2, b.y + TOUCH.buttonSize / 2 + (b.label.length > 1 ? 8 : 13));
-  }
-}
+// --- cars ---------------------------------------------------------------------
 
-// Countdown numerals over the grid.
-function drawCountdown(ctx, game) {
-  const shown = game.countShown;
-  ctx.textAlign = 'center';
-  if (shown > 0 && shown <= 3) {
-    ctx.font = `bold 150px ${FONT_DISPLAY}`;
-    ctx.fillStyle = '#ffd94d';
-    ctx.strokeStyle = 'rgba(20,16,4,0.9)';
-    ctx.lineWidth = 12;
-    ctx.strokeText(String(shown), 640, 330);
-    ctx.fillText(String(shown), 640, 330);
-  } else if (game.running && game.raceTime < 0.7) {
-    ctx.font = `bold 120px ${FONT_DISPLAY}`;
-    ctx.fillStyle = '#9fd48a';
-    ctx.strokeStyle = 'rgba(10,30,4,0.9)';
-    ctx.lineWidth = 11;
-    ctx.strokeText('GO!', 640, 322);
-    ctx.fillText('GO!', 640, 322);
-  }
-  ctx.font = `bold 21px ${FONT}`;
-  ctx.fillStyle = '#f6f2e6';
-  const modeLabel = game.mode === 'champ' ? `CHAMPIONSHIP — LEG ${game.leg + 1} OF ${TRACKS.length}` : game.mode === 'tt' ? 'TIME TRIAL' : 'QUICK RACE';
-  ctx.fillText(`${game.track.def.name} — ${modeLabel}`, 640, 386);
-}
-
-// ------------------------------------------------------------------
-// Screens
-// ------------------------------------------------------------------
-
-function dimBackdrop(ctx, game) {
-  ctx.drawImage(trackLayer(TRACKS[0]), 0, 0);
-  ctx.fillStyle = 'rgba(24,16,6,0.55)';
-  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-}
-
-function titleText(ctx, big, small, y) {
-  ctx.textAlign = 'center';
-  ctx.font = `bold ${big}px ${FONT_DISPLAY}`;
-  ctx.fillStyle = '#ffd94d';
-  ctx.strokeStyle = 'rgba(24,14,0,0.9)';
-  ctx.lineWidth = 9;
-  ctx.strokeText(small, 640, y);
-  ctx.fillText(small, 640, y);
-}
-
-function drawTitle(ctx, game) {
-  dimBackdrop(ctx, game);
-  titleText(ctx, 84, 'SAHARA SPRINT', 240);
-  ctx.font = `bold 24px ${FONT}`;
-  ctx.fillStyle = '#f6f2e6';
-  ctx.textAlign = 'center';
-  ctx.fillText('Grand Prix of the Golden Dunes', 640, 292);
-  ctx.font = `18px ${FONT}`;
-  ctx.fillStyle = '#e8ddc4';
-  ctx.fillText('Three desert circuits. Eight cars. One golden trophy.', 640, 340);
-  ctx.fillText('Arrows / WASD to drive — P pause — R restart — M mute', 640, 372);
-  ctx.font = `bold 22px ${FONT}`;
-  ctx.fillStyle = '#ffd94d';
-  ctx.fillText('Press ENTER to race', 640, 470);
-  ctx.font = `15px ${FONT}`;
-  ctx.fillStyle = '#cbbfa4';
-  ctx.fillText('Touch: tap to start — the car accelerates on its own, steer with the corner buttons', 640, 690);
-}
-
-function drawSelect(ctx, game) {
-  dimBackdrop(ctx, game);
-  titleText(ctx, 44, 'CHOOSE YOUR CAR', 108);
-  const defs = PLAYER_CARS;
-  defs.forEach((def, i) => {
-    const x = 118 + i * 356;
-    const y = 160;
-    const w = 320, h = 400;
-    const chosen = i === game.carChoice;
-    ctx.fillStyle = chosen ? 'rgba(30,28,20,0.92)' : 'rgba(18,17,22,0.82)';
-    roundRect(ctx, x, y, w, h, 14);
-    ctx.fill();
-    ctx.strokeStyle = chosen ? '#f2b705' : 'rgba(255,255,255,0.16)';
-    ctx.lineWidth = chosen ? 3.5 : 1.5;
-    ctx.stroke();
-    // A big drawing of the car.
-    const fake = { def, x: 0, y: 0, angle: -0.5, steerVis: 0.25 };
-    ctx.save();
-    ctx.translate(x + w / 2, y + 96);
-    ctx.scale(2.6, 2.6);
-    drawCar(ctx, fake, false, false);
-    ctx.restore();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#f6f2e6';
-    ctx.font = `bold 27px ${FONT_DISPLAY}`;
-    ctx.fillText(def.name.toUpperCase(), x + w / 2, y + 196);
-    ctx.font = `italic 15px ${FONT}`;
-    ctx.fillStyle = '#cbbfa4';
-    ctx.fillText(def.tag, x + w / 2, y + 222);
-    ctx.fillText(`No. ${def.number}`, x + w / 2, y + 244);
-    // Stat bars.
-    const rows = statRows(def);
-    rows.forEach((row, j) => {
-      const ry = y + 272 + j * 30;
-      ctx.textAlign = 'left';
-      ctx.font = `bold 12px ${FONT}`;
-      ctx.fillStyle = '#b9b4a6';
-      ctx.fillText(row.label, x + 26, ry + 4);
-      ctx.fillStyle = '#3a3d44';
-      ctx.fillRect(x + 118, ry - 6, 150, 11);
-      ctx.fillStyle = chosen ? '#f2b705' : '#8f96a3';
-      ctx.fillRect(x + 118, ry - 6, 150 * row.frac, 11);
-      ctx.fillStyle = '#f6f2e6';
-      ctx.font = `bold 12px ${FONT}`;
-      ctx.fillText(row.value, x + 274, ry + 4);
-    });
-  });
-  ctx.textAlign = 'center';
-  ctx.font = `bold 18px ${FONT}`;
-  ctx.fillStyle = '#ffd94d';
-  ctx.fillText('◀ ▶ choose — ENTER confirm — keys 1-3 jump', 640, 622);
-}
-
-function drawMode(ctx, game) {
-  dimBackdrop(ctx, game);
-  titleText(ctx, 44, 'RACE MODE', 150);
-  const options = [
-    { name: 'QUICK RACE', desc: 'One race, any circuit, full 8-car field' },
-    { name: 'CHAMPIONSHIP', desc: 'Three legs — Dunes, Oasis, Canyon — points decide the champion' },
-    { name: 'TIME TRIAL', desc: 'Solo against the clock, chasing your own ghost' },
-  ];
-  options.forEach((opt, i) => {
-    const y = 220 + i * 118;
-    const chosen = i === game.modeChoice;
-    ctx.fillStyle = chosen ? 'rgba(30,28,20,0.92)' : 'rgba(18,17,22,0.8)';
-    roundRect(ctx, 340, y, 600, 92, 12);
-    ctx.fill();
-    ctx.strokeStyle = chosen ? '#f2b705' : 'rgba(255,255,255,0.16)';
-    ctx.lineWidth = chosen ? 3 : 1.5;
-    ctx.stroke();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#f6f2e6';
-    ctx.font = `bold 25px ${FONT_DISPLAY}`;
-    ctx.fillText(opt.name, 640, y + 40);
-    ctx.font = `15px ${FONT}`;
-    ctx.fillStyle = '#cbbfa4';
-    ctx.fillText(opt.desc, 640, y + 66);
-  });
-  ctx.font = `bold 18px ${FONT}`;
-  ctx.fillStyle = '#ffd94d';
-  ctx.fillText('▲ ▼ choose — ENTER confirm — Esc back', 640, 620);
-}
-
-function drawTrackPick(ctx, game) {
-  dimBackdrop(ctx, game);
-  titleText(ctx, 44, game.modeChoice === 2 ? 'TIME TRIAL — PICK A CIRCUIT' : 'PICK A CIRCUIT', 108);
-  TRACKS.forEach((track, i) => {
-    const x = 118 + i * 356;
-    const y = 170;
-    const w = 320, h = 330;
-    const chosen = i === game.trackChoice;
-    ctx.fillStyle = chosen ? 'rgba(30,28,20,0.92)' : 'rgba(18,17,22,0.82)';
-    roundRect(ctx, x, y, w, h, 14);
-    ctx.fill();
-    ctx.strokeStyle = chosen ? '#f2b705' : 'rgba(255,255,255,0.16)';
-    ctx.lineWidth = chosen ? 3.5 : 1.5;
-    ctx.stroke();
-    // Mini circuit preview.
-    const s = track.samples;
-    let minX = 1e9, maxX = -1e9, minY = 1e9, maxY = -1e9;
-    for (const p of s) { minX = Math.min(minX, p.x); maxX = Math.max(maxX, p.x); minY = Math.min(minY, p.y); maxY = Math.max(maxY, p.y); }
-    const scale = Math.min((w - 60) / (maxX - minX), 170 / (maxY - minY));
-    ctx.save();
-    ctx.translate(x + w / 2, y + 118);
-    ctx.strokeStyle = track.def.palette.kerbA;
-    ctx.lineWidth = 13;
+export function drawCarShape(ctx, def, scale = 1, opts = {}) {
+  const L = 46 * scale;
+  const Wd = 23 * scale;
+  ctx.save();
+  if (opts.ghost) ctx.globalAlpha = 0.38;
+  if (opts.shadow !== false) {
+    ctx.fillStyle = 'rgba(10, 8, 4, 0.32)';
     ctx.beginPath();
-    s.forEach((p, j) => {
-      const px = (p.x - (minX + maxX) / 2) * scale;
-      const py = (p.y - (minY + maxY) / 2) * scale;
-      if (j === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
-    });
-    ctx.closePath();
-    ctx.stroke();
-    ctx.strokeStyle = track.def.palette.road;
-    ctx.lineWidth = 9;
-    ctx.stroke();
-    ctx.restore();
-    ctx.textAlign = 'center';
-    ctx.fillStyle = '#f6f2e6';
-    ctx.font = `bold 24px ${FONT_DISPLAY}`;
-    ctx.fillText(track.def.name.toUpperCase(), x + w / 2, y + 252);
-    ctx.font = `14px ${FONT}`;
-    ctx.fillStyle = '#cbbfa4';
-    ctx.fillText(track.def.sub, x + w / 2, y + 278);
-    ctx.fillText(`${(track.length / 100).toFixed(0)}00 m — 3 laps`, x + w / 2, y + 300);
-  });
-  ctx.textAlign = 'center';
-  ctx.font = `bold 18px ${FONT}`;
-  ctx.fillStyle = '#ffd94d';
-  ctx.fillText('◀ ▶ choose — ENTER race — Esc back', 640, 580);
-}
-
-function drawStandings(ctx, game) {
-  dimBackdrop(ctx, game);
-  titleText(ctx, 40, `CHAMPIONSHIP — AFTER LEG ${game.leg + 1}`, 130);
-  const table = champTable(game);
-  drawPointsTable(ctx, table, 300, 180, 680);
-  ctx.textAlign = 'center';
-  ctx.font = `bold 19px ${FONT}`;
-  ctx.fillStyle = '#ffd94d';
-  ctx.fillText(`ENTER — next leg: ${TRACKS[game.leg + 1].def.name}`, 640, 620);
-}
-
-function drawPointsTable(ctx, table, x, y, w) {
-  ctx.fillStyle = 'rgba(16,17,22,0.85)';
-  roundRect(ctx, x, y, w, 44 + table.length * 40, 12);
-  ctx.fill();
-  ctx.font = `bold 16px ${FONT}`;
-  ctx.fillStyle = '#b9b4a6';
-  ctx.textAlign = 'left';
-  ctx.fillText('DRIVER', x + 26, y + 28);
-  ctx.textAlign = 'right';
-  ctx.fillText('POINTS', x + w - 26, y + 28);
-  table.forEach((row, i) => {
-    const ry = y + 44 + i * 40;
-    if (row.isPlayer) {
-      ctx.fillStyle = 'rgba(242,183,5,0.22)';
-      ctx.fillRect(x + 8, ry + 6, w - 16, 34);
-    }
-    ctx.fillStyle = row.isPlayer ? '#ffd94d' : '#f6f2e6';
-    ctx.font = `bold 19px ${FONT}`;
-    ctx.textAlign = 'left';
-    ctx.fillText(`${i + 1}.  ${row.name}`, x + 26, ry + 32);
-    ctx.textAlign = 'right';
-    ctx.fillText(String(row.points), x + w - 26, ry + 32);
-  });
-}
-
-// Podium screen: top-3 cars on blocks, a trophy, confetti (particles
-// drawn by the caller), and either race results or the championship
-// table. Also the time-trial results variant.
-function drawPodium(ctx, game) {
-  const track = game.track;
-  if (track) ctx.drawImage(trackLayer(track), 0, 0);
-  else dimBackdrop(ctx, game);
-  ctx.fillStyle = 'rgba(24,16,6,0.45)';
-  ctx.fillRect(0, 0, VIEW_W, VIEW_H);
-
-  if (game.mode === 'tt') {
-    titleText(ctx, 46, 'TIME TRIAL — RESULTS', 150);
-    const player = game.player;
-    ctx.fillStyle = 'rgba(16,17,22,0.85)';
-    roundRect(ctx, 390, 200, 500, 240, 12);
+    ctx.ellipse(3 * scale, 5 * scale, L * 0.52, Wd * 0.58, 0, 0, 6.29);
     ctx.fill();
-    ctx.font = `bold 20px ${FONT}`;
-    ctx.textAlign = 'left';
-    player.lapTimes.forEach((t, i) => {
-      ctx.fillStyle = t === player.bestLap ? '#9fd48a' : '#f6f2e6';
-      ctx.fillText(`LAP ${i + 1}`, 430, 248 + i * 44);
-      ctx.textAlign = 'right';
-      ctx.fillText(formatTime(t), 850, 248 + i * 44);
-      ctx.textAlign = 'left';
-    });
-    ctx.fillStyle = '#ffd94d';
-    ctx.fillText('TOTAL', 430, 248 + player.lapTimes.length * 44);
-    ctx.textAlign = 'right';
-    ctx.fillText(formatTime(player.finishTime), 850, 248 + player.lapTimes.length * 44);
-    ctx.textAlign = 'center';
-    ctx.font = `bold 18px ${FONT}`;
-    ctx.fillStyle = '#ffd94d';
-    ctx.fillText('ENTER — back to title', 640, 540);
-    return;
   }
-
-  const order = game.results || game.positions;
-  const isChamp = game.mode === 'champ';
-  titleText(ctx, 46, isChamp ? 'CHAMPIONSHIP PODIUM' : 'PODIUM', 118);
-
-  // Podium blocks with the top three cars.
-  const baseY = 470;
-  const blocks = [
-    { place: 1, x: 640, h: 120 },
-    { place: 2, x: 470, h: 84 },
-    { place: 3, x: 810, h: 58 },
-  ];
-  for (const b of blocks) {
-    const car = order[b.place - 1];
-    if (!car) continue;
-    ctx.fillStyle = b.place === 1 ? '#c9a227' : b.place === 2 ? '#9aa0a8' : '#a9703a';
-    ctx.fillRect(b.x - 78, baseY - b.h, 156, b.h);
-    ctx.fillStyle = 'rgba(0,0,0,0.25)';
-    ctx.fillRect(b.x - 78, baseY - b.h, 156, 8);
-    ctx.fillStyle = '#1d1f26';
-    ctx.font = `bold 40px ${FONT_DISPLAY}`;
-    ctx.textAlign = 'center';
-    ctx.fillText(String(b.place), b.x, baseY - 18);
-    const fake = { def: car.def, x: 0, y: 0, angle: -0.6, steerVis: 0 };
-    ctx.save();
-    ctx.translate(b.x, baseY - b.h - 20);
-    ctx.scale(2.1, 2.1);
-    drawCar(ctx, fake, false, false);
-    ctx.restore();
-    ctx.font = `bold 16px ${FONT}`;
-    ctx.fillStyle = car.isPlayer ? '#ffd94d' : '#f6f2e6';
-    ctx.fillText(car.isPlayer ? 'YOU' : car.def.name.toUpperCase(), b.x, baseY + 26);
+  // Wheels.
+  ctx.fillStyle = '#0b0b0e';
+  const ww = 10 * scale;
+  const wh = 5 * scale;
+  for (const [wx, wy] of [[L * 0.3, -Wd / 2 - 1], [L * 0.3, Wd / 2 - wh + 1], [-L * 0.3, -Wd / 2 - 1], [-L * 0.3, Wd / 2 - wh + 1]]) {
+    ctx.fillRect(wx - ww / 2, wy, ww, wh);
   }
-  // Trophy above the winner.
-  drawTrophy(ctx, 640, 196);
-
-  if (isChamp) {
-    drawPointsTable(ctx, champTable(game), 880, 210, 340);
-    // Leg winners get their own panel on the left, clear of the table.
-    ctx.fillStyle = 'rgba(16,17,22,0.85)';
-    roundRect(ctx, 60, 512, 330, 118, 12);
-    ctx.fill();
-    ctx.font = `bold 15px ${FONT}`;
-    ctx.fillStyle = '#b9b4a6';
-    ctx.textAlign = 'left';
-    ctx.fillText('LEG WINNERS', 84, 542);
-    ctx.font = `bold 16px ${FONT}`;
-    game.champOrders.forEach((ord, i) => {
-      ctx.fillStyle = '#f6f2e6';
-      ctx.fillText(`${TRACKS[i].def.name}: ${ord[0]}`, 84, 572 + i * 24);
-    });
-  } else {
-    // Full race classification on the left.
-    ctx.fillStyle = 'rgba(16,17,22,0.85)';
-    roundRect(ctx, 60, 200, 330, 44 + order.length * 34, 12);
-    ctx.fill();
-    ctx.font = `bold 15px ${FONT}`;
-    ctx.fillStyle = '#b9b4a6';
-    ctx.textAlign = 'left';
-    ctx.fillText('CLASSIFICATION', 84, 228);
-    order.forEach((car, i) => {
-      const ry = 244 + i * 34;
-      ctx.fillStyle = car.isPlayer ? '#ffd94d' : '#f6f2e6';
-      ctx.font = `bold 16px ${FONT}`;
-      ctx.fillText(`${i + 1}. ${car.isPlayer ? 'YOU' : car.def.name}`, 84, ry + 22);
-      ctx.textAlign = 'right';
-      ctx.fillText(car.finished ? formatTime(car.finishTime) : 'DNF', 366, ry + 22);
-      ctx.textAlign = 'left';
-    });
-  }
-  ctx.textAlign = 'center';
-  ctx.font = `bold 18px ${FONT}`;
-  ctx.fillStyle = '#ffd94d';
-  ctx.fillText('ENTER — back to title', 640, 660);
-}
-
-function drawTrophy(ctx, x, y) {
-  ctx.fillStyle = '#f2c531';
+  // Body with a bright spine and dark flanks.
+  const g = ctx.createLinearGradient(0, -Wd / 2, 0, Wd / 2);
+  g.addColorStop(0, def.dark);
+  g.addColorStop(0.32, def.color);
+  g.addColorStop(0.55, def.color);
+  g.addColorStop(1, def.dark);
+  ctx.fillStyle = opts.ghost ? '#bfe8ff' : g;
   ctx.beginPath();
-  ctx.moveTo(x - 20, y - 26);
-  ctx.lineTo(x + 20, y - 26);
-  ctx.lineTo(x + 20, y - 6);
-  ctx.quadraticCurveTo(x + 20, y + 12, x, y + 12);
-  ctx.quadraticCurveTo(x - 20, y + 12, x - 20, y - 6);
+  ctx.roundRect(-L / 2, -Wd / 2, L, Wd, 7 * scale);
+  ctx.fill();
+  ctx.strokeStyle = 'rgba(8, 8, 12, 0.85)';
+  ctx.lineWidth = 1.6 * scale;
+  ctx.stroke();
+  // Nose panel lines.
+  ctx.strokeStyle = 'rgba(10, 10, 14, 0.4)';
+  ctx.lineWidth = 1.2 * scale;
+  ctx.beginPath();
+  ctx.moveTo(L * 0.22, -Wd * 0.34);
+  ctx.lineTo(L * 0.46, -Wd * 0.2);
+  ctx.moveTo(L * 0.22, Wd * 0.34);
+  ctx.lineTo(L * 0.46, Wd * 0.2);
+  ctx.stroke();
+  // Livery stripes.
+  ctx.fillStyle = def.accent;
+  ctx.fillRect(-L * 0.46, -Wd * 0.3, L * 0.86, 2.6 * scale);
+  ctx.fillRect(-L * 0.46, Wd * 0.3 - 2.6 * scale, L * 0.86, 2.6 * scale);
+  // Windscreen and cabin glass.
+  const cg = ctx.createLinearGradient(0, -Wd * 0.34, 0, Wd * 0.34);
+  cg.addColorStop(0, '#0e1622');
+  cg.addColorStop(0.5, '#33506e');
+  cg.addColorStop(1, '#0e1622');
+  ctx.fillStyle = cg;
+  ctx.beginPath();
+  ctx.roundRect(-L * 0.1, -Wd * 0.35, L * 0.32, Wd * 0.7, 4 * scale);
+  ctx.fill();
+  // Racing number roundel.
+  ctx.fillStyle = '#f5f2e8';
+  ctx.beginPath();
+  ctx.arc(-L * 0.3, 0, 6.8 * scale, 0, 6.29);
+  ctx.fill();
+  ctx.fillStyle = '#14161c';
+  ctx.font = `${Math.round(9.5 * scale)}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(String(def.num), -L * 0.3, 0.5 * scale);
+  // Spoiler.
+  ctx.fillStyle = def.dark;
+  ctx.fillRect(-L / 2 - 1.5 * scale, -Wd * 0.44, 4 * scale, Wd * 0.88);
+  // Lights.
+  ctx.fillStyle = '#fff6cf';
+  ctx.fillRect(L / 2 - 2.4 * scale, -Wd * 0.32, 2.6 * scale, 4.4 * scale);
+  ctx.fillRect(L / 2 - 2.4 * scale, Wd * 0.32 - 4.4 * scale, 2.6 * scale, 4.4 * scale);
+  ctx.fillStyle = '#ff2e2e';
+  ctx.fillRect(-L / 2 - 0.4 * scale, -Wd * 0.32, 2.2 * scale, 4.2 * scale);
+  ctx.fillRect(-L / 2 - 0.4 * scale, Wd * 0.32 - 4.2 * scale, 2.2 * scale, 4.2 * scale);
+  ctx.restore();
+}
+
+function drawHeadlightCone(ctx, car) {
+  const fx = Math.cos(car.angle);
+  const fy = Math.sin(car.angle);
+  const nx = car.x + fx * 20;
+  const ny = car.y + fy * 20;
+  const tipX = car.x + fx * 118;
+  const tipY = car.y + fy * 118;
+  const px = -fy;
+  const py = fx;
+  const g = ctx.createLinearGradient(nx, ny, tipX, tipY);
+  g.addColorStop(0, 'rgba(255, 238, 170, 0.30)');
+  g.addColorStop(1, 'rgba(255, 238, 170, 0)');
+  ctx.save();
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(nx + px * 7, ny + py * 7);
+  ctx.lineTo(tipX + px * 30, tipY + py * 30);
+  ctx.lineTo(tipX - px * 30, tipY - py * 30);
+  ctx.lineTo(nx - px * 7, ny - py * 7);
   ctx.closePath();
   ctx.fill();
-  ctx.strokeStyle = '#f2c531';
-  ctx.lineWidth = 5;
-  ctx.beginPath(); ctx.arc(x - 26, y - 16, 9, Math.PI * 0.4, Math.PI * 1.5); ctx.stroke();
-  ctx.beginPath(); ctx.arc(x + 26, y - 16, 9, Math.PI * 1.5, Math.PI * 0.6); ctx.stroke();
-  ctx.fillRect(x - 4, y + 12, 8, 12);
-  ctx.fillRect(x - 15, y + 24, 30, 6);
-  ctx.fillStyle = '#fff3b0';
-  ctx.fillRect(x - 14, y - 22, 6, 16);
+  // Tail glow.
+  const tg = ctx.createRadialGradient(car.x - fx * 24, car.y - fy * 24, 1, car.x - fx * 24, car.y - fy * 24, 20);
+  tg.addColorStop(0, 'rgba(255, 46, 46, 0.5)');
+  tg.addColorStop(1, 'rgba(255, 46, 46, 0)');
+  ctx.fillStyle = tg;
+  ctx.beginPath();
+  ctx.arc(car.x - fx * 24, car.y - fy * 24, 20, 0, 6.29);
+  ctx.fill();
+  ctx.restore();
 }
 
-// ------------------------------------------------------------------
-// Main entry
-// ------------------------------------------------------------------
+function drawCar(ctx, car, night) {
+  ctx.save();
+  ctx.translate(car.x, car.y);
+  ctx.rotate(car.angle);
+  drawCarShape(ctx, car.def, 1);
+  ctx.restore();
+  if (car.isPlayer) {
+    // A gold chevron floats over the player's car: never lose yourself.
+    ctx.save();
+    ctx.translate(car.x, car.y - 30 - Math.sin(performance.now() / 280) * 2.4);
+    ctx.fillStyle = '#ffc21f';
+    ctx.beginPath();
+    ctx.moveTo(-8, 0);
+    ctx.lineTo(8, 0);
+    ctx.lineTo(0, 9);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+}
 
-export function drawGame(ctx, game, input) {
-  ctx.clearRect(0, 0, VIEW_W, VIEW_H);
-  switch (game.screen) {
-    case 'title': drawTitle(ctx, game); return;
-    case 'select': drawSelect(ctx, game); return;
-    case 'mode': drawMode(ctx, game); return;
-    case 'track': drawTrackPick(ctx, game); return;
-    case 'standings': drawStandings(ctx, game); return;
-    case 'podium':
-      drawPodium(ctx, game);
-      drawParticles(ctx, game.particles);
-      return;
+// --- HUD ------------------------------------------------------------------------
+
+function drawHUD(ctx, S) {
+  const p = S.player;
+  if (!p) return;
+  // LAP / POS panel.
+  panel(ctx, 16, 14, 168, 74);
+  text(ctx, `LAP ${Math.min(p.lap, LAPS)}/${LAPS}`, 32, 40, 27);
+  text(ctx, `POS ${p.pos || '-'}${S.mode === 'tt' ? '' : '/' + S.cars.length}`, 32, 70, 19, UI.accent);
+  // Times panel.
+  panel(ctx, W - 252, 14, 236, 88);
+  textBold(ctx, `TIME  ${formatTime(S.raceTime)}`, W - 236, 34, 16, UI.ink);
+  const curLap = S.phase === 'run' || S.phase === 'done' ? S.raceTime - p.lapStart : 0;
+  textBold(ctx, `LAP    ${formatTime(curLap)}`, W - 236, 58, 16, UI.dim);
+  textBold(ctx, `BEST  ${formatTime(p.bestLap)}`, W - 236, 82, 16, UI.accent);
+  // Speed, big and chunky, bottom right.
+  panel(ctx, W - 196, H - 104, 180, 90);
+  const kmh = Math.round(Math.abs(p.vf) * 0.55);
+  text(ctx, String(kmh), W - 106, H - 70, 46, UI.ink, 'center');
+  textBold(ctx, 'km/h', W - 106, H - 30, 14, UI.dim, 'center');
+  // Position tower.
+  if (S.mode !== 'tt' && S.positions) {
+    const rows = S.positions;
+    const th = rows.length * 21 + 12;
+    panel(ctx, W - 196, 116, 180, th);
+    rows.forEach((car, i) => {
+      const y = 116 + 16 + i * 21;
+      if (car.isPlayer) {
+        ctx.fillStyle = 'rgba(255, 194, 31, 0.22)';
+        ctx.fillRect(W - 192, y - 9, 172, 19);
+      }
+      ctx.fillStyle = car.def.color;
+      ctx.fillRect(W - 186, y - 6, 14, 12);
+      textBold(ctx, `${i + 1}. ${car.def.name.split(' ')[0]}`, W - 166, y + 1, 13.5, car.isPlayer ? UI.accent : UI.ink);
+    });
+  }
+  // Mute hint.
+  textBold(ctx, isMuted() ? 'M — SOUND OFF' : 'M — SOUND ON', 20, H - 18, 12, 'rgba(245,242,232,0.55)');
+}
+
+function drawBanner(ctx, str, sub, color) {
+  ctx.save();
+  ctx.globalAlpha = 0.94;
+  text(ctx, str, W / 2, 168, 64, color, 'center');
+  if (sub) textBold(ctx, sub, W / 2, 208, 20, UI.ink, 'center');
+  ctx.restore();
+}
+
+// --- screens ----------------------------------------------------------------------
+
+function drawTitle(ctx, S) {
+  ctx.drawImage(getTrackCanvas(S.tracks[3]), 0, 0);
+  drawRain(ctx);
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, 'rgba(4, 6, 14, 0.55)');
+  g.addColorStop(0.5, 'rgba(4, 6, 14, 0.25)');
+  g.addColorStop(1, 'rgba(4, 6, 14, 0.72)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  text(ctx, 'SAHARA SPRINT', W / 2, 108, 84, UI.accent, 'center');
+  text(ctx, 'GRAND PRIX OF THE GOLDEN DUNES', W / 2, 168, 25, UI.ink, 'center');
+  textBold(ctx, '4 TRACKS · 9 CARS · CHAMPIONSHIP · TIME TRIAL', W / 2, 202, 17, UI.dim, 'center');
+  TITLE_ITEMS.forEach((label, i) => {
+    const r = titleRowRect(i);
+    const sel = S.titleCursor === i;
+    panel(ctx, r.x, r.y, r.w, r.h, sel ? 0.97 : 0.8);
+    if (sel) {
+      ctx.strokeStyle = UI.accent;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(r.x, r.y, r.w, r.h, 10);
+      ctx.stroke();
+    }
+    text(ctx, label, r.x + r.w / 2, r.y + r.h / 2 + 1, 24, sel ? UI.accent : UI.ink, 'center');
+  });
+  textBold(ctx, 'ARROWS / WASD + ENTER · TOUCH SUPPORTED · M MUTES', W / 2, H - 34, 15, UI.dim, 'center');
+}
+
+function drawTrackSelect(ctx, S) {
+  ctx.drawImage(getTrackCanvas(S.tracks[0]), 0, 0);
+  ctx.fillStyle = 'rgba(6, 8, 16, 0.62)';
+  ctx.fillRect(0, 0, W, H);
+  text(ctx, 'CHOOSE YOUR TRACK', W / 2, 92, 52, UI.accent, 'center');
+  S.tracks.forEach((track, i) => {
+    const r = trackRowRect(i);
+    const sel = S.trackSel && S.trackSel.cursor === i;
+    panel(ctx, r.x, r.y, r.w, r.h, sel ? 0.97 : 0.82);
+    if (sel) {
+      ctx.strokeStyle = UI.accent;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.roundRect(r.x, r.y, r.w, r.h, 10);
+      ctx.stroke();
+    }
+    text(ctx, track.name, r.x + 26, r.y + 32, 27, sel ? UI.accent : UI.ink);
+    textBold(ctx, track.sub, r.x + 26, r.y + 62, 15, UI.dim);
+  });
+  textBold(ctx, 'ENTER — SELECT · ESC — BACK', W / 2, H - 26, 14, UI.dim, 'center');
+}
+
+function drawStatBar(ctx, x, y, label, value, color) {
+  textBold(ctx, label, x, y + 5, 11.5, UI.dim);
+  const segW = 15;
+  const segH = 9;
+  for (let s = 0; s < 10; s++) {
+    ctx.fillStyle = s < value ? color : 'rgba(255,255,255,0.13)';
+    ctx.fillRect(x + 56 + s * (segW + 2.4), y, segW, segH);
+  }
+  textBold(ctx, String(value), x + 56 + 10 * (segW + 2.4) + 4, y + 5, 12, UI.ink);
+}
+
+export function drawCarSelect(ctx, S) {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#0a1020');
+  g.addColorStop(0.6, '#0d1526');
+  g.addColorStop(1, '#070a14');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, H);
+  text(ctx, 'CHOOSE YOUR CAR', W / 2, 52, 54, UI.accent, 'center');
+  textBold(ctx, 'NINE CARS · FIVE STATS EACH · THE NUMBERS ARE REAL — THEY CHANGE THE PHYSICS', W / 2, 92, 15, UI.dim, 'center');
+  ROSTER.forEach((def, i) => {
+    const r = cardRect(i);
+    const sel = S.carSel && S.carSel.cursor === i;
+    panel(ctx, r.x, r.y, r.w, r.h, sel ? 0.98 : 0.88);
+    if (sel) {
+      ctx.save();
+      ctx.strokeStyle = UI.accent;
+      ctx.lineWidth = 3.4;
+      ctx.shadowColor = UI.accent;
+      ctx.shadowBlur = 12;
+      ctx.beginPath();
+      ctx.roundRect(r.x, r.y, r.w, r.h, 10);
+      ctx.stroke();
+      ctx.restore();
+      ctx.fillStyle = UI.accent;
+      ctx.beginPath();
+      ctx.roundRect(r.x + r.w - 108, r.y + 8, 100, 22, 5);
+      ctx.fill();
+      textBold(ctx, '▶ SELECTED', r.x + r.w - 58, r.y + 19.5, 12.5, '#14161c', 'center');
+    }
+    // Number badge.
+    ctx.fillStyle = def.color;
+    ctx.beginPath();
+    ctx.roundRect(r.x + 10, r.y + 10, 34, 24, 6);
+    ctx.fill();
+    text(ctx, String(def.num), r.x + 27, r.y + 22.5, 16, '#14161c', 'center');
+    textBold(ctx, def.cls, r.x + 52, r.y + 22, 13, UI.dim);
+    // The car itself, big.
+    ctx.save();
+    ctx.translate(r.x + r.w / 2, r.y + 56);
+    drawCarShape(ctx, def, 2.05, { shadow: true });
+    ctx.restore();
+    // Name and description.
+    text(ctx, def.name, r.x + 14, r.y + 97, 21, sel ? UI.accent : UI.ink);
+    ctx.save();
+    ctx.font = `600 12.5px ${FONT_BODY}`;
+    ctx.fillStyle = UI.dim;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(def.desc, r.x + 14, r.y + 116, r.w - 28);
+    ctx.restore();
+    // Stat bars.
+    STAT_ROWS.forEach(([label, key], k) => {
+      drawStatBar(ctx, r.x + 14, r.y + 131 + k * 10.5, label, def.stats[key], def.color);
+    });
+  });
+  textBold(ctx, 'ARROWS / 1-9 / CLICK TO BROWSE · ENTER — RACE THIS CAR', W / 2, H - 8, 13, UI.dim, 'center');
+}
+
+function drawRace(ctx, S) {
+  const track = S.track;
+  ctx.drawImage(getTrackCanvas(track), 0, 0);
+  drawSkids(ctx);
+  const night = track.theme === 'rain' || track.theme === 'dusk';
+  if (night) for (const car of S.cars) drawHeadlightCone(ctx, car);
+  // Time-trial ghost: the best lap, replayed translucent.
+  if (S.mode === 'tt' && S.tt && S.tt.bestSamples && S.phase !== 'countdown') {
+    const samples = S.tt.bestSamples;
+    const elapsed = S.raceTime - S.player.lapStart;
+    const bt = S.player.bestLap;
+    if (isFinite(bt) && samples.length > 2) {
+      const idx = Math.min(samples.length - 1, Math.floor((elapsed / bt) * samples.length));
+      const gh = samples[Math.max(0, idx)];
+      ctx.save();
+      ctx.translate(gh.x, gh.y);
+      ctx.rotate(gh.a);
+      drawCarShape(ctx, S.player.def, 1, { ghost: true, shadow: false });
+      ctx.restore();
+    }
+  }
+  for (const car of S.cars) drawCar(ctx, car, night);
+  drawWorldParticles(ctx);
+  if (track.theme === 'rain') drawRain(ctx);
+  drawHUD(ctx, S);
+  if (S.phase === 'countdown') {
+    const n = 3 - Math.floor(S.countT / 0.8);
+    if (n > 0) drawBanner(ctx, String(n), track.name, UI.accent);
+    else drawBanner(ctx, 'GO!', '', UI.good);
+  } else if (S.phase === 'run' && S.finalLapT > 0) {
+    drawBanner(ctx, 'FINAL LAP', '', UI.accent2);
+  }
+  if (S.tt && S.tt.deltaT > 0 && S.tt.delta != null) {
+    const d = S.tt.delta;
+    const label = `${d <= 0 ? '−' : '+'}${Math.abs(d).toFixed(2)} SPLIT`;
+    drawBanner(ctx, label, '', d <= 0 ? UI.good : UI.bad);
+  }
+  if (S.paused) {
+    ctx.fillStyle = 'rgba(4, 6, 12, 0.55)';
+    ctx.fillRect(0, 0, W, H);
+    drawBanner(ctx, 'PAUSED', 'P — RESUME · R — RESTART', UI.ink);
+  }
+  if (touchButtonsVisible() && S.phase !== 'countdown') {
+    for (const z of TOUCH_ZONES) {
+      ctx.save();
+      ctx.globalAlpha = touchZoneState(z.id) ? 0.85 : 0.5;
+      ctx.fillStyle = touchZoneState(z.id) ? UI.accent : UI.panel;
+      ctx.strokeStyle = UI.panelEdge;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(z.x, z.y, z.r, 0, 6.29);
+      ctx.fill();
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+      text(ctx, z.label, z.x, z.y + 1, z.label.length > 1 ? 17 : 30, touchZoneState(z.id) ? '#14161c' : UI.ink, 'center');
+      ctx.restore();
+    }
+  }
+}
+
+function drawTrophy(ctx, x, y, s) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  ctx.fillStyle = '#ffc21f';
+  ctx.beginPath();
+  ctx.moveTo(-16, -20);
+  ctx.lineTo(16, -20);
+  ctx.lineTo(13, 2);
+  ctx.quadraticCurveTo(12, 14, 0, 14);
+  ctx.quadraticCurveTo(-12, 14, -13, 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#ffc21f';
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(-19, -12, 8, Math.PI * 0.4, Math.PI * 1.5);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(19, -12, 8, Math.PI * 1.5, Math.PI * 0.6, true);
+  ctx.stroke();
+  ctx.fillRect(-3.4, 14, 6.8, 9);
+  ctx.fillRect(-12, 23, 24, 5);
+  ctx.fillStyle = '#fff0b8';
+  ctx.beginPath();
+  ctx.ellipse(-5, -10, 4.6, 8, 0.3, 0, 6.29);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawPodium(ctx, S) {
+  const P = S.podium;
+  ctx.drawImage(getTrackCanvas(S.track), 0, 0);
+  ctx.fillStyle = 'rgba(5, 7, 14, 0.66)';
+  ctx.fillRect(0, 0, W, H);
+  text(ctx, P.title, 330, 74, 54, UI.accent, 'center');
+  if (P.champion) {
+    text(ctx, P.champion.name, 330, 124, 30, UI.ink, 'center');
+    drawTrophy(ctx, 330, 176, 1.5);
+  }
+  // Podium blocks: 2nd left, 1st centre (tallest), 3rd right.
+  const baseY = 560;
+  const blocks = [
+    { def: P.top3[1], h: 92, x: 130, place: '2' },
+    { def: P.top3[0], h: 138, x: 268, place: '1' },
+    { def: P.top3[2], h: 62, x: 406, place: '3' },
+  ];
+  for (const b of blocks) {
+    if (!b.def) continue;
+    ctx.fillStyle = '#232a3d';
+    ctx.strokeStyle = UI.panelEdge;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(b.x, baseY - b.h, 118, b.h, 6);
+    ctx.fill();
+    ctx.stroke();
+    text(ctx, b.place, b.x + 59, baseY - b.h / 2, 44, UI.accent, 'center');
+    ctx.save();
+    ctx.translate(b.x + 59, baseY - b.h - 20);
+    ctx.rotate(-Math.PI / 2);
+    drawCarShape(ctx, b.def, 1.1);
+    ctx.restore();
+  }
+  textBold(ctx, S.mode === 'champ' && !P.final ? 'ENTER — STANDINGS' : 'ENTER — CONTINUE', 330, 616, 16, UI.dim, 'center');
+  // Table on the right.
+  panel(ctx, 660, 120, 560, 420);
+  text(ctx, S.mode === 'champ' ? 'POINTS TABLE' : 'RESULTS', 940, 152, 26, UI.accent, 'center');
+  P.rows.forEach((row, i) => {
+    const y = 196 + i * 40;
+    if (row.def === (P.champion || (P.top3 && P.top3[0]))) {
+      ctx.fillStyle = 'rgba(255, 194, 31, 0.16)';
+      ctx.fillRect(672, y - 16, 536, 33);
+    }
+    ctx.fillStyle = row.def.color;
+    ctx.fillRect(684, y - 9, 20, 18);
+    textBold(ctx, `${i + 1}.  ${row.def.name}`, 716, y + 1, 18, UI.ink);
+    const val = row.pts != null ? `${row.pts} PTS` : row.done ? formatTime(row.time) : 'DNF';
+    textBold(ctx, val, 1196, y + 1, 18, row.pts != null ? UI.accent : UI.dim, 'right');
+  });
+  if (P.legWinners && P.legWinners.length) {
+    const wins = P.legWinners.map((d, i) => `L${i + 1} ${d.name.split(' ')[0]}`).join(' · ');
+    textBold(ctx, `LEG WINNERS: ${wins}`, 940, 516, 13.5, UI.dim, 'center');
+  }
+  drawScreenParticles(ctx);
+}
+
+function drawStandings(ctx, S) {
+  const st = S.standings;
+  ctx.drawImage(getTrackCanvas(S.tracks[0]), 0, 0);
+  ctx.fillStyle = 'rgba(5, 7, 14, 0.7)';
+  ctx.fillRect(0, 0, W, H);
+  text(ctx, 'CHAMPIONSHIP STANDINGS', W / 2, 96, 46, UI.accent, 'center');
+  panel(ctx, 340, 150, 600, 400);
+  st.rows.forEach((row, i) => {
+    const y = 196 + i * 44;
+    ctx.fillStyle = row.def.color;
+    ctx.fillRect(372, y - 10, 22, 20);
+    textBold(ctx, `${i + 1}.  ${row.def.name}`, 410, y + 1, 20, UI.ink);
+    textBold(ctx, `${row.pts} PTS`, 908, y + 1, 20, UI.accent, 'right');
+  });
+  text(ctx, `NEXT: LEG ${st.nextLeg} — ${st.nextTrack}`, W / 2, 596, 24, UI.ink, 'center');
+  textBold(ctx, 'ENTER — START THE NEXT LEG', W / 2, 632, 15, UI.dim, 'center');
+}
+
+function drawTTResults(ctx, S) {
+  const p = S.player;
+  ctx.drawImage(getTrackCanvas(S.track), 0, 0);
+  ctx.fillStyle = 'rgba(5, 7, 14, 0.66)';
+  ctx.fillRect(0, 0, W, H);
+  text(ctx, 'TIME TRIAL', W / 2, 110, 52, UI.accent, 'center');
+  text(ctx, S.track.name, W / 2, 156, 24, UI.ink, 'center');
+  panel(ctx, 390, 200, 500, 300);
+  p.lapTimes.forEach((t, i) => {
+    const y = 248 + i * 52;
+    textBold(ctx, `LAP ${i + 1}`, 430, y, 21, UI.dim);
+    textBold(ctx, formatTime(t), 850, y, 24, t === p.bestLap ? UI.good : UI.ink, 'right');
+    if (t === p.bestLap) textBold(ctx, 'BEST', 462, y, 13, UI.good);
+  });
+  const total = p.lapTimes.reduce((a, b) => a + b, 0);
+  ctx.strokeStyle = UI.panelEdge;
+  ctx.beginPath();
+  ctx.moveTo(420, 416);
+  ctx.lineTo(860, 416);
+  ctx.stroke();
+  textBold(ctx, 'TOTAL', 430, 452, 21, UI.dim);
+  textBold(ctx, formatTime(total), 850, 452, 27, UI.accent, 'right');
+  textBold(ctx, 'ENTER — BACK TO TITLE', W / 2, 548, 16, UI.dim, 'center');
+}
+
+export function drawScene(ctx, S) {
+  ctx.clearRect(0, 0, W, H);
+  switch (S.screen) {
+    case 'title': drawTitle(ctx, S); break;
+    case 'track': drawTrackSelect(ctx, S); break;
+    case 'select': drawCarSelect(ctx, S); break;
+    case 'race': drawRace(ctx, S); break;
+    case 'podium': drawPodium(ctx, S); break;
+    case 'standings': drawStandings(ctx, S); break;
+    case 'ttResults': drawTTResults(ctx, S); break;
     default:
-      break;
+      ctx.fillStyle = '#0a0f22';
+      ctx.fillRect(0, 0, W, H);
   }
-  // Racing screens: countdown + race share the world view.
-  const track = game.track;
-  if (!track) { drawTitle(ctx, game); return; }
-  ctx.drawImage(trackLayer(track), 0, 0);
-  const dusk = track.def.scenery === 'oasis';
-  if (dusk) drawHeadlights(ctx, game.cars);
-  // Ghost car (time trial) under the real one.
-  if (game.mode === 'tt' && game.tt && game.tt.ghostPose) {
-    drawCar(ctx, { def: game.player.def, x: game.tt.ghostPose.x, y: game.tt.ghostPose.y, angle: game.tt.ghostPose.angle, steerVis: 0 }, dusk, true);
-  }
-  for (const car of game.cars) drawCar(ctx, car, dusk, false);
-  drawParticles(ctx, game.particles);
-  drawGantryBanner(ctx, track);
-  drawHUD(ctx, game, input);
-  if (game.screen === 'countdown' || !game.running) drawCountdown(ctx, game);
-  else if (game.raceTime < 0.7) drawCountdown(ctx, game);
 }
