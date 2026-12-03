@@ -1,33 +1,36 @@
-// The Golden Dunes circuit. Twelve control points make a closed loop; Catmull-Rom
-// splines smooth it into a few hundred samples, and everything downstream — car
-// physics, the rival drivers, lap counting, the drawing — reads those samples.
-// Each sample carries its position, its heading and its arc distance from the
-// start line, so "where am I on the lap" is always one lookup away.
-import { FIELD, ROAD } from './config.js';
-import { createSeededRandom } from './random.js';
+// track.js — the Golden Dunes circuit itself. The course is a closed loop
+// through a dozen control points, smoothed with a Catmull-Rom spline and
+// baked into evenly spaced samples. Everything else in the game talks to
+// those samples: the renderer strokes them as the road, the physics asks
+// how far a car sits from them, and the race counts laps by them.
 
-/** Control points in driving order. The start/finish line sits at the first one. */
-const CONTROL_POINTS = [
-  { x: 250, y: 555 },
-  { x: 520, y: 600 },
-  { x: 815, y: 590 },
-  { x: 1025, y: 520 },
-  { x: 1108, y: 385 },
-  { x: 1035, y: 245 },
-  { x: 905, y: 300 },
-  { x: 775, y: 185 },
-  { x: 565, y: 235 },
-  { x: 430, y: 140 },
-  { x: 255, y: 200 },
-  { x: 180, y: 375 },
+import { ROAD_HALF } from './config.js';
+import { Rng } from './random.js';
+
+// Control points of the loop, in the order the cars travel: east along the
+// start straight at the bottom, up the right side, an S-bend across the
+// top, a hairpin on the left, and home. Chosen so the whole course, road
+// and a margin of desert, fits the 1280x720 stage.
+const CONTROL = [
+  { x: 300, y: 572 },
+  { x: 560, y: 604 },
+  { x: 828, y: 584 },
+  { x: 1032, y: 502 },
+  { x: 1104, y: 358 },
+  { x: 1008, y: 232 },
+  { x: 842, y: 286 },
+  { x: 716, y: 148 },
+  { x: 488, y: 114 },
+  { x: 284, y: 142 },
+  { x: 176, y: 268 },
+  { x: 216, y: 428 },
 ];
 
-const SAMPLES_PER_SEGMENT = 46;
+const SAMPLES_PER_SEGMENT = 44;
 
-/** The oasis inside the loop. Pure scenery, painted under the road. */
-export const OASIS = { x: 590, y: 405, rx: 100, ry: 60 };
-
-function catmullRom(p0, p1, p2, p3, t) {
+// One point on a Catmull-Rom curve through p1..p2, tension handled by the
+// classic 0.5 weights. p0 and p3 are the neighbouring control points.
+function catmull(p0, p1, p2, p3, t) {
   const t2 = t * t;
   const t3 = t2 * t;
   return {
@@ -36,167 +39,130 @@ function catmullRom(p0, p1, p2, p3, t) {
   };
 }
 
-function buildSamples() {
-  const points = [];
-  const count = CONTROL_POINTS.length;
-  for (let i = 0; i < count; i += 1) {
-    const p0 = CONTROL_POINTS[(i + count - 1) % count];
-    const p1 = CONTROL_POINTS[i];
-    const p2 = CONTROL_POINTS[(i + 1) % count];
-    const p3 = CONTROL_POINTS[(i + 2) % count];
-    for (let j = 0; j < SAMPLES_PER_SEGMENT; j += 1) {
-      points.push(catmullRom(p0, p1, p2, p3, j / SAMPLES_PER_SEGMENT));
+// Bake the spline into samples with position, unit tangent and the arc
+// length at each sample. Sample 0 is re-based onto the start/finish line.
+export function buildTrack(seed = 20261202) {
+  const raw = [];
+  const n = CONTROL.length;
+  for (let i = 0; i < n; i++) {
+    const p0 = CONTROL[(i + n - 1) % n];
+    const p1 = CONTROL[i];
+    const p2 = CONTROL[(i + 1) % n];
+    const p3 = CONTROL[(i + 2) % n];
+    for (let j = 0; j < SAMPLES_PER_SEGMENT; j++) {
+      raw.push(catmull(p0, p1, p2, p3, j / SAMPLES_PER_SEGMENT));
     }
-  }
-  const samples = [];
-  let distance = 0;
-  for (let i = 0; i < points.length; i += 1) {
-    const point = points[i];
-    const next = points[(i + 1) % points.length];
-    if (i > 0) distance += Math.hypot(point.x - points[i - 1].x, point.y - points[i - 1].y);
-    const dx = next.x - point.x;
-    const dy = next.y - point.y;
-    const len = Math.hypot(dx, dy) || 1;
-    samples.push({ x: point.x, y: point.y, tx: dx / len, ty: dy / len, s: distance });
-  }
-  const last = samples[samples.length - 1];
-  const first = samples[0];
-  const length = distance + Math.hypot(first.x - last.x, first.y - last.y);
-  return { samples, length };
-}
-
-/**
- * Deal out the palms, rocks and bushes that dress the desert. Nothing lands on
- * the road or in the oasis, and a fixed seed deals the same desert every visit.
- */
-function buildDecorations(samples) {
-  const rng = createSeededRandom(20261202);
-  const decorations = [];
-  const clearOfRoad = (x, y, gap) => {
-    let best = Infinity;
-    for (const sample of samples) {
-      const d = Math.hypot(sample.x - x, sample.y - y);
-      if (d < best) best = d;
-    }
-    return best > ROAD.halfWidth + gap;
-  };
-  const clearOfOasis = (x, y, gap) => {
-    const dx = (x - OASIS.x) / (OASIS.rx + gap);
-    const dy = (y - OASIS.y) / (OASIS.ry + gap);
-    return dx * dx + dy * dy > 1;
-  };
-  const scatter = (kind, tries, placed, gap) => {
-    let done = 0;
-    for (let i = 0; i < tries && done < placed; i += 1) {
-      const x = rng.range(36, FIELD.width - 36);
-      const y = rng.range(36, FIELD.height - 36);
-      if (!clearOfRoad(x, y, gap) || !clearOfOasis(x, y, 6)) continue;
-      decorations.push({ kind, x, y, scale: rng.range(0.75, 1.3), flip: rng.chance(0.5) ? -1 : 1 });
-      done += 1;
-    }
-  };
-  scatter('palm', 260, 24, 14);
-  scatter('rock', 200, 13, 10);
-  scatter('bush', 220, 16, 8);
-  // A ring of palms on the oasis shore, just outside the water's edge.
-  for (let i = 0; i < 7; i += 1) {
-    const angle = (i / 7) * Math.PI * 2 + 0.35;
-    const x = OASIS.x + Math.cos(angle) * (OASIS.rx + 16);
-    const y = OASIS.y + Math.sin(angle) * (OASIS.ry + 13);
-    if (clearOfRoad(x, y, 2)) decorations.push({ kind: 'palm', x, y, scale: rng.range(0.9, 1.25), flip: rng.chance(0.5) ? -1 : 1 });
-  }
-  // Tyre stacks on the outside of the hairpin, at the samples nearest its apex.
-  let apex = 0;
-  let apexScore = -Infinity;
-  for (let i = 0; i < samples.length; i += 1) {
-    const score = samples[i].x - Math.abs(samples[i].y - 262);
-    if (score > apexScore) {
-      apexScore = score;
-      apex = i;
-    }
-  }
-  for (const stepBack of [-14, 0, 14]) {
-    const sample = samples[(apex + stepBack + samples.length) % samples.length];
-    const outX = sample.x - 640;
-    const outY = sample.y - 360;
-    const outLen = Math.hypot(outX, outY) || 1;
-    decorations.push({
-      kind: 'tyres',
-      x: sample.x + (outX / outLen) * (ROAD.halfWidth + 15),
-      y: sample.y + (outY / outLen) * (ROAD.halfWidth + 15),
-      scale: 1,
-      flip: 1,
-    });
-  }
-  return decorations;
-}
-
-export function createTrack() {
-  const { samples, length } = buildSamples();
-  const decorations = buildDecorations(samples);
-
-  /** The sample nearest (x, y). Pass the last known index as a hint to search around it. */
-  function nearest(x, y, hint = -1) {
-    let bestIndex = 0;
-    let bestDistSq = Infinity;
-    const test = (i) => {
-      const sample = samples[i];
-      const dx = sample.x - x;
-      const dy = sample.y - y;
-      const d = dx * dx + dy * dy;
-      if (d < bestDistSq) {
-        bestDistSq = d;
-        bestIndex = i;
-      }
-    };
-    if (hint < 0) {
-      for (let i = 0; i < samples.length; i += 1) test(i);
-    } else {
-      for (let off = -70; off <= 70; off += 1) test((hint + off + samples.length) % samples.length);
-    }
-    const sample = samples[bestIndex];
-    const relX = x - sample.x;
-    const relY = y - sample.y;
-    // Signed sideways offset from the centreline: positive to the left of travel.
-    const lateral = relX * -sample.ty + relY * sample.tx;
-    return { index: bestIndex, lateral, distance: Math.sqrt(bestDistSq), s: sample.s };
   }
 
-  /** The pose at arc distance s (wrapped around the lap), offset sideways by lateral. */
-  function pointAt(s, lateral = 0) {
-    const wrapped = ((s % length) + length) % length;
-    let lo = 0;
-    let hi = samples.length - 1;
-    while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (samples[mid].s <= wrapped) lo = mid;
-      else hi = mid - 1;
-    }
-    const a = samples[lo];
-    const b = samples[(lo + 1) % samples.length];
-    const span = (lo + 1 < samples.length ? b.s : length) - a.s || 1;
-    const t = Math.min(1, Math.max(0, (wrapped - a.s) / span));
-    const x = a.x + (b.x - a.x) * t;
-    const y = a.y + (b.y - a.y) * t;
-    const tx = a.tx + (b.tx - a.tx) * t;
-    const ty = a.ty + (b.ty - a.ty) * t;
-    const tLen = Math.hypot(tx, ty) || 1;
-    const ux = tx / tLen;
-    const uy = ty / tLen;
-    return { x: x + -uy * lateral, y: y + ux * lateral, angle: Math.atan2(uy, ux) };
+  // The start line sits on the bottom straight, a little past the first
+  // control point, where the tangent runs due east. Find the sample
+  // nearest that spot and rotate the array so it becomes sample 0.
+  const target = { x: 428, y: 590 };
+  let startAt = 0;
+  let best = Infinity;
+  for (let i = 0; i < raw.length; i++) {
+    const d = (raw[i].x - target.x) ** 2 + (raw[i].y - target.y) ** 2;
+    if (d < best) { best = d; startAt = i; }
   }
+  const pts = raw.slice(startAt).concat(raw.slice(0, startAt));
 
-  return {
+  // Tangents from neighbours, then cumulative arc length.
+  let total = 0;
+  const samples = pts.map((p, i) => {
+    const prev = pts[(i + pts.length - 1) % pts.length];
+    const next = pts[(i + 1) % pts.length];
+    let tx = next.x - prev.x;
+    let ty = next.y - prev.y;
+    const m = Math.hypot(tx, ty) || 1;
+    tx /= m; ty /= m;
+    const seg = Math.hypot(p.x - prev.x, p.y - prev.y);
+    total += seg;
+    return { x: p.x, y: p.y, tx, ty, dist: total };
+  });
+
+  const track = {
     samples,
-    length,
-    halfWidth: ROAD.halfWidth,
-    decorations,
-    oasis: OASIS,
-    nearest,
-    pointAt,
-    /** The start line's pose: arc distance 0, nose along the track. */
-    startPose() {
-      return pointAt(0, 0);
-    },
+    count: samples.length,
+    length: total,
+    decorations: scatterDecorations(samples, seed),
+    oasis: { x: 612, y: 356, rx: 92, ry: 46 },
+    stand: { x: 392, y: 650, w: 300, h: 52 },
   };
+  return track;
+}
+
+// Distance from a point to the nearest sample, searching a window around a
+// hint index (the car's last known sample) and falling back to a full scan
+// when there is no hint. Returns the sample index, the distance, and the
+// signed lateral offset (positive = left of the direction of travel).
+export function nearestSample(track, x, y, hint = -1) {
+  const { samples, count } = track;
+  let lo = 0;
+  let hi = count - 1;
+  if (hint >= 0) { lo = hint - 40; hi = hint + 40; }
+  let bestI = 0;
+  let bestD = Infinity;
+  for (let k = lo; k <= hi; k++) {
+    const i = ((k % count) + count) % count;
+    const s = samples[i];
+    const d = (s.x - x) ** 2 + (s.y - y) ** 2;
+    if (d < bestD) { bestD = d; bestI = i; }
+  }
+  const s = samples[bestI];
+  // Lateral sign from the cross product of tangent and offset.
+  const cross = s.tx * (y - s.y) - s.ty * (x - s.x);
+  return { index: bestI, dist: Math.sqrt(bestD), lateral: cross };
+}
+
+// True when a point is on the asphalt band (with the small sand grace).
+export function onRoad(track, x, y, hint = -1) {
+  return nearestSample(track, x, y, hint).dist <= ROAD_HALF + 6;
+}
+
+// Position and heading for a grid slot: slot 0 is pole, on the line; the
+// rest stagger back behind it, alternating sides of the road.
+export function gridPose(track, slot) {
+  const back = 14 + Math.floor(slot / 2) * 30;
+  const side = slot === 0 ? 0 : (slot % 2 === 0 ? -23 : 23);
+  const idx = ((track.count - back) % track.count + track.count) % track.count;
+  const s = track.samples[idx];
+  return {
+    x: s.x - s.ty * side,
+    y: s.y + s.tx * side,
+    angle: Math.atan2(s.ty, s.tx),
+    index: idx,
+  };
+}
+
+// Scatter the desert dressing: cacti, rocks and palms. A candidate is kept
+// only if it clears the road by a margin and dodges the grandstand, so the
+// set looks hand-placed while staying fully seeded and reproducible.
+function scatterDecorations(samples, seed) {
+  const rng = new Rng(seed);
+  const clearOf = (x, y, margin) => {
+    for (let i = 0; i < samples.length; i += 3) {
+      const s = samples[i];
+      if ((s.x - x) ** 2 + (s.y - y) ** 2 < (ROAD_HALF + margin) ** 2) return false;
+    }
+    return true;
+  };
+  const out = [];
+  const kinds = [
+    { kind: 'cactus', tries: 260, want: 26 },
+    { kind: 'rock', tries: 260, want: 22 },
+    { kind: 'palm', tries: 200, want: 12 },
+    { kind: 'bush', tries: 200, want: 18 },
+  ];
+  for (const { kind, tries, want } of kinds) {
+    let placed = 0;
+    for (let t = 0; t < tries && placed < want; t++) {
+      const x = rng.range(24, 1256);
+      const y = rng.range(24, 696);
+      if (!clearOf(x, y, 20)) continue;
+      if (x > 372 && x < 712 && y > 636 && y < 716) continue; // the grandstand
+      out.push({ kind, x, y, size: rng.range(0.75, 1.3), flip: rng.chance(0.5) });
+      placed++;
+    }
+  }
+  return out;
 }

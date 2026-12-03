@@ -1,162 +1,195 @@
-// The race as a whole: the grid, the countdown, the running order, and the
-// moment a lap counts. A car's progress is its distance along the centreline,
-// unwrapped each time it crosses the start line, so a lap is a lap however the
-// car wiggles — and cutting across the infield wins nothing, because the
-// centreline does not move just because you did.
-import { GAME, RACERS } from './config.js';
-import { createCar, createDriver, placeCar, stepCar, collideCars } from './cars.js';
+// race.js — the race as a state machine: title, countdown, racing,
+// finished, with pause laid over the middle two. It owns the cars, the
+// clock, lap counting, live positions, dust and skid marks, and it advances
+// the physics in fixed slices so a slow frame never changes how the cars
+// behave. Rendering and sound live elsewhere; this file only decides what
+// is true, and calls the sound hooks it is handed.
 
-export const EVENT_LAP = 1;
-export const EVENT_FINAL_LAP = 2;
-export const EVENT_FINISH = 4;
-export const EVENT_COUNT = 8;
-export const EVENT_GO = 16;
+import { ENTRANTS, RACE_LAPS, STEP } from './config.js';
+import { buildTrack, gridPose } from './track.js';
+import { makeCar, stepCar, aiControl, collideCars, forwardSpeed } from './cars.js';
 
-/** Who stands where on the grid: rival, rival, you, rival. You start third. */
-const GRID_ORDER = [1, 2, 0, 3];
-/** Each rival's dealt pace, a top speed in px/s (your car tops out at 305). */
-const RIVAL_TOP_SPEEDS = [292, 283, 274];
+export class Race {
+  constructor(seed = 20261202) {
+    this.track = buildTrack(seed);
+    this.reset();
+  }
 
-export function createRace(track, rng) {
-  const cars = RACERS.map((racer, index) => createCar(racer, index === 0));
-  const drivers = cars.map((car, index) => (index === 0 ? null : createDriver(rng, index)));
-  cars.forEach((car, index) => {
-    if (index > 0) car.topSpeed = RIVAL_TOP_SPEEDS[index - 1];
-  });
-  const player = cars[0];
+  reset() {
+    this.cars = ENTRANTS.map((e, i) => {
+      const car = makeCar(e, gridPose(this.track, i), this.track);
+      car.lineOffset = [0, -14, 13, -6][i] || 0;
+      return car;
+    });
+    this.player = this.cars[0];
+    this.state = 'title';       // title | countdown | racing | finished
+    this.paused = false;
+    this.countT = 0;
+    this.countShown = 4;        // last countdown number announced
+    this.goFlash = 0;
+    this.raceTime = 0;
+    this.finishDelay = 0;       // grace period after the player finishes
+    this.finalLapFlash = 0;
+    this.particles = [];
+    this.skids = [];
+    this.acc = 0;
+  }
 
-  const race = {
-    track,
-    cars,
-    player,
-    phase: 'grid', // grid | countdown | running | finished
-    countdownT: 0,
-    lastCount: -1,
-    time: 0,
-    standings: [...cars],
-    playerFinished: false,
-    reset() {
-      race.phase = 'grid';
-      race.countdownT = 0;
-      race.lastCount = -1;
-      race.time = 0;
-      race.playerFinished = false;
-      cars.forEach((car) => {
-        car.progress = 0;
-        car.lastS = 0;
-        car.lap = 0;
-        car.lapStart = 0;
-        car.lastLap = 0;
-        car.bestLap = 0;
-        car.finished = false;
-        car.finishTime = 0;
-        car.nearIndex = 0;
-      });
-      GRID_ORDER.forEach((carIndex, slot) => {
-        const row = Math.floor(slot / 2);
-        const col = slot % 2;
-        const pose = track.pointAt(-30 - row * 34, col === 0 ? -15 : 15);
-        placeCar(cars[carIndex], pose);
-        const near = track.nearest(cars[carIndex].x, cars[carIndex].y, -1);
-        cars[carIndex].nearIndex = near.index;
-        cars[carIndex].lastS = near.s;
-        cars[carIndex].progress = -30 - row * 34;
-      });
-      race.standings = [...cars];
-    },
-    startCountdown() {
-      race.phase = 'countdown';
-      race.countdownT = GAME.countdownSeconds;
-      race.lastCount = GAME.countdownSeconds + 1;
-    },
-    /**
-     * Advance the race by dt. playerControl drives your car; pass autoPilot (a
-     * driver) to let the code drive it instead — the screenshot scenes and the
-     * title backdrop do. Returns EVENT_* flags for this step's sounds and banners.
-     */
-    step(dt, playerControl, autoPilot = null) {
-      let events = 0;
-      if (race.phase === 'countdown') {
-        race.countdownT -= dt;
-        const count = Math.ceil(race.countdownT);
-        if (count !== race.lastCount && count > 0) {
-          race.lastCount = count;
-          events |= EVENT_COUNT;
-        }
-        if (race.countdownT <= 0) {
-          race.phase = 'running';
-          events |= EVENT_GO;
-        }
-        return events;
+  startRace() {
+    this.reset();
+    this.state = 'countdown';
+  }
+
+  togglePause() {
+    if (this.state === 'racing' || this.state === 'countdown') this.paused = !this.paused;
+  }
+
+  // Live running order: finishers by their time, everyone else by how far
+  // around the course they have travelled.
+  standings() {
+    return [...this.cars].sort((a, b) => {
+      if (a.finished && b.finished) return a.finishTime - b.finishTime;
+      if (a.finished) return -1;
+      if (b.finished) return 1;
+      return b.progress - a.progress;
+    });
+  }
+
+  positionOf(car) {
+    return this.standings().indexOf(car) + 1;
+  }
+
+  // One display frame. dt is real elapsed seconds; the physics inside runs
+  // in fixed STEP slices drained from an accumulator.
+  frame(dt, playerCtl, touchMode, fx) {
+    if (this.paused) return;
+    dt = Math.min(dt, 0.05);
+    this.goFlash = Math.max(0, this.goFlash - dt);
+    this.finalLapFlash = Math.max(0, this.finalLapFlash - dt);
+    this.updateParticles(dt);
+    this.fadeSkids(dt);
+
+    if (this.state === 'countdown') {
+      const before = Math.ceil(3 - this.countT);
+      this.countT += dt;
+      const now = Math.ceil(3 - this.countT);
+      if (now !== before && now >= 1 && fx) fx.count(false);
+      if (this.countT >= 3) {
+        this.state = 'racing';
+        this.goFlash = 0.7;
+        if (fx) fx.count(true);
       }
-      if (race.phase !== 'running') return events;
-      race.time += dt;
+      return;
+    }
+    if (this.state !== 'racing') return;
 
-      // Rubber-banding, deliberately gentle: a rival a long way back gains a
-      // little top speed, one a long way ahead sheds a little. The field stays a field.
-      for (let i = 1; i < cars.length; i += 1) {
-        const gap = player.progress - cars[i].progress;
-        const factor = 1 + Math.max(-0.045, Math.min(0.075, gap / 2600));
-        cars[i].topSpeed = RIVAL_TOP_SPEEDS[i - 1] * factor;
-      }
+    this.acc += dt;
+    while (this.acc >= STEP) {
+      this.acc -= STEP;
+      this.stepPhysics(STEP, playerCtl, touchMode, fx);
+    }
+  }
 
-      cars.forEach((car, index) => {
-        if (car.finished) return;
-        const control = index === 0
-          ? (autoPilot ? autoPilot.control(car, track, cars, dt) : playerControl)
-          : drivers[index].control(car, track, cars, dt);
-        stepCar(car, control, track, dt);
-        // Unwrap the centreline distance into one continuous progress number.
-        const s = track.samples[car.nearIndex].s;
-        let ds = s - car.lastS;
-        if (ds < -track.length / 2) ds += track.length;
-        else if (ds > track.length / 2) ds -= track.length;
-        car.progress += ds;
-        car.lastS = s;
-        const lap = Math.floor(car.progress / track.length);
-        if (lap > car.lap) {
-          car.lap = lap;
-          const lapTime = race.time - car.lapStart;
-          car.lapStart = race.time;
-          if (lap >= 1 && lapTime > 5) {
-            car.lastLap = lapTime;
-            if (car.bestLap === 0 || lapTime < car.bestLap) car.bestLap = lapTime;
-          }
-          if (car === player) {
-            if (lap === GAME.laps) events |= EVENT_FINISH;
-            else if (lap === GAME.laps - 1) events |= EVENT_FINAL_LAP;
-            else if (lap >= 1) events |= EVENT_LAP;
-          }
-          if (lap >= GAME.laps && !car.finished) {
-            car.finished = true;
-            car.finishTime = race.time;
-          }
-        }
-      });
-      for (let i = 0; i < cars.length; i += 1) {
-        for (let j = i + 1; j < cars.length; j += 1) collideCars(cars[i], cars[j]);
+  stepPhysics(dt, playerCtl, touchMode, fx) {
+    this.raceTime += dt;
+    const playerProgress = this.player.progress;
+    for (const car of this.cars) {
+      const ctl = car.human ? playerCtl : aiControl(car, this.track, playerProgress);
+      const lapsBefore = Math.floor(Math.max(car.progress, 0) / this.track.length);
+      stepCar(car, ctl, dt, this.track, touchMode);
+      car.lapTime += dt;
+      const lapsNow = Math.floor(Math.max(car.progress, 0) / this.track.length);
+      if (lapsNow > lapsBefore) this.crossLine(car, fx);
+      if (car.dust) this.spawnDust(car);
+      this.laySkids(car);
+    }
+    collideCars(this.cars, () => { if (fx) fx.bump(); });
+
+    if (this.player.finished && this.state === 'racing') {
+      this.finishDelay += dt;
+      const everyone = this.cars.every((c) => c.finished);
+      if (everyone || this.finishDelay > 3) this.state = 'finished';
+    }
+  }
+
+  // A car crossed the start line: bank the lap, watch for the finish.
+  crossLine(car, fx) {
+    car.lastLap = car.lapTime;
+    car.lapTime = 0;
+    if (!car.bestLap || car.lastLap < car.bestLap) car.bestLap = car.lastLap;
+    const done = Math.floor(Math.max(car.progress, 0) / this.track.length);
+    car.lap = Math.min(RACE_LAPS, done + 1);
+    if (done >= RACE_LAPS && !car.finished) {
+      car.finished = true;
+      car.finishTime = this.raceTime;
+      if (car.human && fx) fx.finish();
+    } else if (car.human && fx) {
+      if (done === RACE_LAPS - 1) { this.finalLapFlash = 2.2; fx.finalLap(); }
+      else if (done >= 1) fx.lap();
+    }
+  }
+
+  spawnDust(car) {
+    if (this.particles.length > 260) return;
+    const back = 16;
+    const bx = car.x - Math.cos(car.angle) * back;
+    const by = car.y - Math.sin(car.angle) * back;
+    this.particles.push({
+      x: bx + (Math.random() - 0.5) * 10,
+      y: by + (Math.random() - 0.5) * 10,
+      vx: -car.vx * 0.12 + (Math.random() - 0.5) * 26,
+      vy: -car.vy * 0.12 + (Math.random() - 0.5) * 26,
+      life: 0.55,
+      age: 0,
+      size: 5 + Math.random() * 7,
+    });
+  }
+
+  updateParticles(dt) {
+    for (const p of this.particles) {
+      p.age += dt;
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.size += 16 * dt;
+    }
+    this.particles = this.particles.filter((p) => p.age < p.life);
+  }
+
+  // Skid marks: while a car slides, each rear wheel drags a short dark
+  // segment onto the road. Segments fade over a few seconds.
+  laySkids(car) {
+    const fx = Math.cos(car.angle);
+    const fy = Math.sin(car.angle);
+    const lx = -fy;
+    const ly = fx;
+    const wheels = [-8.5, 8.5].map((off) => ({
+      x: car.x - fx * 13 + lx * off,
+      y: car.y - fy * 13 + ly * off,
+    }));
+    if (car.sliding && car.prevWheels) {
+      for (let i = 0; i < 2; i++) {
+        this.skids.push({ x1: car.prevWheels[i].x, y1: car.prevWheels[i].y, x2: wheels[i].x, y2: wheels[i].y, life: 5 });
       }
-      race.standings = [...cars].sort((a, b) => {
-        if (a.finished && b.finished) return a.finishTime - b.finishTime;
-        if (a.finished) return -1;
-        if (b.finished) return 1;
-        return b.progress - a.progress;
-      });
-      if (player.finished && !race.playerFinished) {
-        race.playerFinished = true;
-        race.phase = 'finished';
-      }
-      return events;
-    },
-    /** Your position, 1-based. */
-    playerPosition() {
-      return race.standings.indexOf(player) + 1;
-    },
-    /** The lap you are on, 1-based, never more than the race's laps. */
-    playerLap() {
-      return Math.min(GAME.laps, player.lap + 1);
-    },
-  };
-  race.reset();
-  return race;
+      if (this.skids.length > 1100) this.skids.splice(0, this.skids.length - 1100);
+    }
+    car.prevWheels = wheels;
+  }
+
+  fadeSkids(dt) {
+    for (const s of this.skids) s.life -= dt;
+    if (this.skids.length && this.skids[0].life <= 0) {
+      this.skids = this.skids.filter((s) => s.life > 0);
+    }
+  }
+
+  // What the countdown should show right now: 3, 2, 1, or GO just after.
+  countLabel() {
+    if (this.state === 'countdown') return String(Math.max(1, Math.ceil(3 - this.countT)));
+    if (this.goFlash > 0) return 'GO!';
+    return '';
+  }
+
+  playerSpeedKmh() {
+    return Math.round(Math.abs(forwardSpeed(this.player)) * 0.72);
+  }
 }

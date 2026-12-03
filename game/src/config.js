@@ -1,96 +1,66 @@
-// All of Sahara Sprint's tuning in one file: sizes, physics, colours, the field.
-// The world is a fixed 1280x720 circuit drawn in logical pixels; the renderer
-// scales that field to whatever window it gets, so nothing here knows or cares
-// about the real screen size.
+// config.js — every shared constant for Sahara Sprint lives here: the view
+// size, the shape of the race, the physics numbers and the entry list.
+// Nothing in this file touches the DOM; it is pure data the other modules
+// import, so tuning the game means editing this one place.
 
-export const FIELD = { width: 1280, height: 720 };
+// The whole circuit is drawn on a single fixed-size stage. The canvas is
+// exactly this big and CSS scales it to fit the window.
+export const VIEW_W = 1280;
+export const VIEW_H = 720;
 
-/** The fixed simulation step (seconds): the race always advances in 1/60 s slices. */
-export const STEP = 1 / 60;
+// Race shape: three laps, four cars, one winner.
+export const RACE_LAPS = 3;
+export const CAR_COUNT = 4;
 
-export const GAME = {
-  title: 'SAHARA SPRINT',
-  subtitle: 'Grand Prix of the Golden Dunes',
-  laps: 3,
-  racers: 4,
-  countdownSeconds: 3,
-};
+// Road geometry. The asphalt band is ROAD_WIDTH px across, centred on the
+// racing line; a car's centre further than ROAD_HALF + a small grace from
+// the line is on the sand.
+export const ROAD_WIDTH = 92;
+export const ROAD_HALF = ROAD_WIDTH / 2;
+export const SAND_GRACE = 6;
 
-/** Car physics in logical pixels and seconds. Flat out on asphalt is ~300 px/s. */
-export const CAR = {
-  length: 40,
-  width: 21,
-  accel: 235,
-  brake: 330,
-  reverseAccel: 120,
-  maxReverse: 78,
-  drag: 0.62,
-  rollDrag: 2.1,
-  maxTurn: 2.75,
-  turnGripSpeed: 130,
-  offroadMax: 108,
-  offroadDrag: 3.4,
-  offroadDecel: 260,
-  // Sand, softened, for the touch player's car alone (cars.js uses these when
-  // car.gentleSand is set): the cap still bites, it just forgives thumb slips.
-  offroadMaxTouch: 150,
-  offroadDragTouch: 2.2,
-  offroadDecelTouch: 170,
-  collisionRadius: 19,
-};
+// Car physics, in pixels and seconds. These are arcade numbers, chosen for
+// feel rather than realism: brisk launch, a top speed the straights can
+// show off, and brakes strong enough that braking early for a corner pays.
+export const CAR_LENGTH = 36;
+export const CAR_WIDTH = 19;
+export const ACCEL = 305;            // throttle force, px/s^2
+export const BRAKE_DECEL = 430;      // brake force, px/s^2
+export const COAST_DECEL = 120;      // engine braking with no pedal, px/s^2
+export const REVERSE_ACCEL = 210;
+export const MAX_SPEED = 308;        // px/s on the asphalt
+export const MAX_REVERSE = 92;       // px/s backwards
+export const TURN_RATE = 3.05;       // rad/s of yaw at full lock, low speed
+export const TURN_SPEED_FADE = 0.38; // fraction of yaw lost at top speed
+export const GRIP = 9.5;             // lateral velocity killed per second
+export const DRIFT_GRIP = 5.2;       // grip while sliding hard (skid marks)
 
-/**
- * How touch steering should feel, applied to the player's controls in main.js
- * while a touch is the hand that's driving. A button press is all-or-nothing, so
- * the car's steer walks toward it: steerEngage per second on the way out,
- * steerRelease per second coming back to centre or flipping sides — a tap
- * nudges, a hold commits. highSpeedFade also trims the target by that fraction
- * at full speed, over and above the grip curve in cars.js, so the car is calm
- * flat out and lively at town speed.
- */
-export const TOUCH = {
-  steerEngage: 5.0,
-  steerRelease: 7.5,
-  highSpeedFade: 0.15,
-};
+// Sand is a heavy tax on speed, lighter for touch players (their steering
+// is coarser, so they clip the edges more often through no fault of theirs).
+export const SAND_MAX_SPEED = 126;
+export const SAND_MAX_SPEED_TOUCH = 174;
+export const SAND_ACCEL_MULT = 0.42;
+export const SAND_TURN_MULT = 0.8;
 
-/** Half the road's width: a car centre further than this from the line is in the sand. */
-export const ROAD = { halfWidth: 35 };
+// The speedometer pretends pixels are a scale model: 308 px/s reads as a
+// healthy 222 km/h.
+export const KMH_PER_PIXEL = 0.72;
 
-/** The field: your golden car first, then the three rivals, each with its colours. */
-export const RACERS = [
-  { name: 'Golden Falcon', short: 'YOU', body: '#f6a91c', trim: '#7a4d00', stripe: '#fff3d6' },
-  { name: 'Sirocco', short: 'SIR', body: '#17b6a6', trim: '#065a52', stripe: '#d9fffa' },
-  { name: 'Mirage', short: 'MIR', body: '#e0447c', trim: '#6e1030', stripe: '#ffe3ee' },
-  { name: 'Nomad', short: 'NOM', body: '#e8e6df', trim: '#274b8f', stripe: '#274b8f' },
+// AI: each rival multiplies the shared top speed by its skill, then the
+// rubber band bends that by up to RUBBER_BAND either way so the pack stays
+// in sight of the player for the whole race.
+export const RUBBER_BAND = 0.06;
+export const RUBBER_RANGE = 620;     // px of gap that earns the full bend
+
+// The entry list. Slot 0 is always the human. Colours are picked to read
+// apart at a glance on the sand: gold, teal, violet, rust.
+export const ENTRANTS = [
+  { name: 'Golden Falcon', arabic: 'الصقر الذهبي', body: '#f0ad1d', trim: '#7a4d00', skill: 1.0, human: true },
+  { name: 'Sirocco', arabic: '', body: '#17b3a6', trim: '#063f3a', skill: 0.96, human: false },
+  { name: 'Mirage', arabic: '', body: '#8b5cf6', trim: '#3b1d78', skill: 0.93, human: false },
+  { name: 'Nomad', arabic: '', body: '#d95f43', trim: '#5f1f12', skill: 0.90, human: false },
 ];
 
-export const PALETTE = {
-  sandLight: '#e3ba72',
-  sand: '#d9ab5e',
-  sandDark: '#c1913f',
-  duneShade: 'rgba(146, 102, 38, 0.35)',
-  asphalt: '#3d4149',
-  asphaltEdge: '#5a6068',
-  kerbRed: '#d64541',
-  kerbWhite: '#f4f1e8',
-  centreLine: 'rgba(244, 241, 232, 0.5)',
-  oasis: '#3d9dbd',
-  oasisDeep: '#2b7d99',
-  palmTrunk: '#7a5230',
-  palmGreen: '#3e7d37',
-  palmDark: '#2f6129',
-  rock: '#9a6a4a',
-  rockDark: '#7c5136',
-  panel: 'rgba(23, 17, 10, 0.78)',
-  panelEdge: 'rgba(255, 244, 214, 0.35)',
-  text: '#fff6e0',
-  muted: '#d8c49a',
-  gold: '#f6a91c',
-  border: '#17110a',
-};
-
-export const FONT = 'system-ui, -apple-system, "Segoe UI", sans-serif';
-
-/** localStorage key for the best race time (kept per browser, never sent anywhere). */
-export const BEST_KEY = 'sahara-sprint.best';
+// Fixed simulation step: the race advances in slices of this size no matter
+// what the display refresh is, so physics feel identical on every machine.
+export const STEP = 1 / 120;

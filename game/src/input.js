@@ -1,155 +1,82 @@
-// Every hand on the wheel, merged into one input. The keyboard (arrows and
-// WASD), the mouse (hold it down and the car steers toward the pointer) and a
-// phone's touches — the on-screen buttons in index.html, and behind them a
-// fallback: hold the left or right half of the canvas to steer that way. All of
-// it lands in the same held-state and the same one-shot action flags, so
-// nothing downstream ever asks which hand it was. The first genuine touch also
-// raises touchActive, and main.js answers that with auto-gas and a smoothed
-// steer for as long as touch is the hand that's driving.
+// input.js — everything the player can press. Keyboard (arrows and WASD)
+// and on-screen touch buttons feed one control shape, { gas, brake,
+// steer }, so the physics never asks where a command came from. Touch gets
+// two extras the spec calls for: the car accelerates on its own while a
+// race is running, and its steering is smoothed — a fingertip is a blunt
+// instrument next to a key, so the wheel eases in and out instead of
+// snapping, and fades a little at speed to keep the car calm.
 
-export const ACTION_CONFIRM = 1;
-export const ACTION_PAUSE = 2;
-export const ACTION_RESTART = 4;
+const TOUCH_ENGAGE = 5.0;  // steering units per second toward a held button
+const TOUCH_RELEASE = 7.5; // and back to centre when it is let go
+const TOUCH_SPEED_FADE = 0.15;
 
-const KEYMAP = {
-  ArrowLeft: 'left', KeyA: 'left',
-  ArrowRight: 'right', KeyD: 'right',
-  ArrowUp: 'gas', KeyW: 'gas',
-  ArrowDown: 'brake', KeyS: 'brake',
-};
-const CONFIRM_KEYS = new Set(['Space', 'Enter']);
-const PAUSE_KEYS = new Set(['KeyP', 'Escape']);
-const RESTART_KEYS = new Set(['KeyR']);
+export class Input {
+  constructor(doc) {
+    this.keys = new Set();
+    this.pressed = new Set(); // codes that went down since the last consume
+    this.touchMode = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    this.touch = { left: false, right: false, gas: false, brake: false };
+    this.touchSteer = 0;
+    this.listeners = [];
 
-export function createInput(canvas, toLogical) {
-  const held = { left: false, right: false, gas: false, brake: false };
-  const touchHeld = { left: false, right: false, gas: false, brake: false };
-  // Fingers resting on the canvas itself, by pointer id: each one steers
-  // toward whichever half of the screen it is holding.
-  const canvasTouches = new Map();
-  const pointer = { down: false, x: 0, y: 0, active: false };
-  let actions = 0;
-  let touchSeen = false;
-
-  window.addEventListener('keydown', (event) => {
-    const control = KEYMAP[event.code];
-    if (control) held[control] = true;
-    else if (CONFIRM_KEYS.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_CONFIRM;
-    } else if (PAUSE_KEYS.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_PAUSE;
-    } else if (RESTART_KEYS.has(event.code)) {
-      if (!event.repeat) actions |= ACTION_RESTART;
-    } else return;
-    event.preventDefault();
-  });
-  window.addEventListener('keyup', (event) => {
-    const control = KEYMAP[event.code];
-    if (control) held[control] = false;
-  });
-  // If the tab loses focus mid-press, the keyup is never delivered: drop everything.
-  window.addEventListener('blur', () => {
-    for (const key of Object.keys(held)) held[key] = false;
-    pointer.down = false;
-    canvasTouches.clear();
-  });
-
-  // Which half of the canvas a client point is on, for hold-a-half steering.
-  const canvasSide = (clientX) => {
-    const rect = canvas.getBoundingClientRect();
-    return clientX < rect.left + rect.width / 2 ? 'left' : 'right';
-  };
-
-  canvas.addEventListener('pointerdown', (event) => {
-    actions |= ACTION_CONFIRM;
-    if (event.pointerType === 'touch') {
-      // A finger on the canvas steers by halves; it is never the mouse driver.
-      touchSeen = true;
-      canvasTouches.set(event.pointerId, canvasSide(event.clientX));
-      return;
-    }
-    const point = toLogical(event.clientX, event.clientY);
-    pointer.down = true;
-    pointer.active = true;
-    pointer.x = point.x;
-    pointer.y = point.y;
-  });
-  canvas.addEventListener('pointermove', (event) => {
-    if (event.pointerType === 'touch') {
-      if (canvasTouches.has(event.pointerId)) {
-        canvasTouches.set(event.pointerId, canvasSide(event.clientX));
-      }
-      return;
-    }
-    if (!pointer.active) return;
-    const point = toLogical(event.clientX, event.clientY);
-    pointer.x = point.x;
-    pointer.y = point.y;
-  });
-  const releasePointer = (event) => {
-    if (event.pointerType === 'touch') {
-      canvasTouches.delete(event.pointerId);
-      return;
-    }
-    pointer.down = false;
-  };
-  canvas.addEventListener('pointerup', releasePointer);
-  canvas.addEventListener('pointercancel', releasePointer);
-  canvas.addEventListener('pointerleave', releasePointer);
-
-  // The four touch buttons: a press holds its control, letting go releases it.
-  for (const button of document.querySelectorAll('.touch')) {
-    const control = button.getAttribute('data-control');
-    if (!control) continue;
-    const press = (event) => {
-      event.preventDefault();
-      if (event.pointerType === 'touch') touchSeen = true;
-      touchHeld[control] = true;
-      button.classList.add('on');
-    };
-    const release = () => {
-      touchHeld[control] = false;
-      button.classList.remove('on');
-    };
-    button.addEventListener('pointerdown', press);
-    button.addEventListener('pointerup', release);
-    button.addEventListener('pointercancel', release);
-    button.addEventListener('pointerleave', release);
-    button.addEventListener('contextmenu', (event) => event.preventDefault());
+    doc.addEventListener('keydown', (e) => {
+      if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) e.preventDefault();
+      if (!e.repeat) this.pressed.add(e.code);
+      this.keys.add(e.code);
+    });
+    doc.addEventListener('keyup', (e) => this.keys.delete(e.code));
+    doc.addEventListener('touchstart', () => { this.touchMode = true; }, { passive: true });
   }
 
-  return {
-    /** The driving controls as they stand: steer -1..1, throttle and brake 0..1. */
-    controls() {
-      let canvasLeft = false;
-      let canvasRight = false;
-      for (const side of canvasTouches.values()) {
-        if (side === 'left') canvasLeft = true;
-        else canvasRight = true;
-      }
-      return {
-        steer: ((held.right || touchHeld.right || canvasRight) ? 1 : 0)
-          - ((held.left || touchHeld.left || canvasLeft) ? 1 : 0),
-        throttle: held.gas || touchHeld.gas ? 1 : 0,
-        brake: held.brake || touchHeld.brake ? 1 : 0,
-      };
-    },
-    /** The mouse, in logical coordinates, for steer-toward-the-pointer driving. */
-    pointer,
-    /** True while any touch input is driving (a button, or a held canvas half). */
-    touchDriving() {
-      return canvasTouches.size > 0
-        || touchHeld.left || touchHeld.right || touchHeld.gas || touchHeld.brake;
-    },
-    /** True from the first real touch on: touch is the active hand. */
-    touchActive() {
-      return touchSeen;
-    },
-    /** The one-shot presses since the last call, as ACTION_* flags; clears them. */
-    takeActions() {
-      const taken = actions;
-      actions = 0;
-      return taken;
-    },
-  };
+  // Wire one on-screen button to a touch flag. Pointer events cover both
+  // fingers and test tooling; the flag follows the press exactly.
+  bindButton(el, flag) {
+    if (!el) return;
+    const on = (e) => { e.preventDefault(); this.touchMode = true; this.touch[flag] = true; el.classList.add('held'); };
+    const off = (e) => { e.preventDefault(); this.touch[flag] = false; el.classList.remove('held'); };
+    el.addEventListener('pointerdown', on);
+    el.addEventListener('pointerup', off);
+    el.addEventListener('pointerleave', off);
+    el.addEventListener('pointercancel', off);
+    el.addEventListener('contextmenu', (e) => e.preventDefault());
+  }
+
+  // Did this code go down since the last frame that asked? Consumes it.
+  wasPressed(code) {
+    const hit = this.pressed.has(code);
+    if (hit) this.pressed.delete(code);
+    return hit;
+  }
+
+  anyPressed() {
+    const hit = this.pressed.size > 0;
+    this.pressed.clear();
+    return hit;
+  }
+
+  // The player's control for this step. autoGas is the touch mode's gift:
+  // while a race runs, a touch player rolls without holding a pedal.
+  control(dt, speedRatio, autoGas) {
+    const k = this.keys;
+    let steer = 0;
+    if (k.has('ArrowLeft') || k.has('KeyA')) steer -= 1;
+    if (k.has('ArrowRight') || k.has('KeyD')) steer += 1;
+
+    if (this.touch.left || this.touch.right) {
+      const target = (this.touch.right ? 1 : 0) - (this.touch.left ? 1 : 0);
+      const rate = target !== 0 ? TOUCH_ENGAGE : TOUCH_RELEASE;
+      const step = rate * dt;
+      this.touchSteer += Math.max(-step, Math.min(step, target - this.touchSteer));
+    } else if (this.touchSteer !== 0) {
+      const step = TOUCH_RELEASE * dt;
+      this.touchSteer = Math.abs(this.touchSteer) <= step ? 0 : this.touchSteer - Math.sign(this.touchSteer) * step;
+    }
+    if (this.touchSteer !== 0) {
+      steer = this.touchSteer * (1 - TOUCH_SPEED_FADE * speedRatio);
+    }
+
+    const gas = k.has('ArrowUp') || k.has('KeyW') || this.touch.gas || (autoGas && this.touchMode);
+    const brake = k.has('ArrowDown') || k.has('KeyS') || this.touch.brake;
+    return { gas, brake, steer };
+  }
 }

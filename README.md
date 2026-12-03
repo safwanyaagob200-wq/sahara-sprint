@@ -1,63 +1,71 @@
 # Sahara Sprint — Grand Prix of the Golden Dunes
 
-[![make.fun bounty](https://make.fun/badge/best-racing-game-20261202-2000.svg)](https://make.fun/bounty/best-racing-game-20261202-2000)
-[![rank](https://make.fun/badge/best-racing-game-20261202-2000/safwanyaagob200-wq/sahara-sprint/rank.svg)](https://make.fun/bounty/best-racing-game-20261202-2000)
-[![reward](https://make.fun/badge/best-racing-game-20261202-2000/safwanyaagob200-wq/sahara-sprint/reward.svg)](https://make.fun/bounty/best-racing-game-20261202-2000)
+An original top-down circuit racer built for the
+[make.fun best racing game bounty](https://make.fun/bounty/best-racing-game-20261202-2000).
+One screen, one desert circuit, four cars, three laps — and the sand is
+always waiting for anyone who gets greedy in the corners.
 
-An entry to the make.fun bounty
-[Make the best racing game](https://make.fun/bounty/best-racing-game-20261202-2000):
-a top-down desert circuit racer. The whole Golden Dunes circuit fits on one
-screen — three laps against three rival cars around an oasis, past the palms
-and the grandstand, over a checkered finish line.
+**Play it:** open `game/index.html` in a desktop browser, or run
+`node serve.ts` and visit <http://localhost:8080>. No build step, no
+network, no assets: every sprite is drawn in code and every sound is a
+Web Audio bleep.
 
-## The game
+## The race
 
-You drive the golden **Golden Falcon**, starting third on the grid against
-Sirocco, Mirage and Nomad. The rivals brake for corners, change lanes on the
-straights, refuse to rear-end each other, and are gently rubber-banded so the
-field stays a field. Leave the asphalt and the sand slows you hard and throws
-up dust; clip another car and you trade speed and shove each other apart.
+You drive the gold **Golden Falcon** (الصقر الذهبي) against three AI
+rivals — **Sirocco**, **Mirage** and **Nomad** — each with its own pace.
+The AI steers a racing line, brakes for the hard bends, and is
+rubber-banded by ±6% against your progress, so the pack stays in sight
+for the whole race instead of stringing out by lap two.
 
-- **Screens** — title, 3-2-1 countdown, racing (lap counter, position, race /
-  lap / best times, big speed readout with an off-road warning), pause, and a
-  finish screen with the full standings and times.
-- **Controls** — Arrows / WASD to drive · P or Esc pauses · R restarts after
-  the finish. Mouse: hold and the car steers toward the pointer. Touch (an
-  extra for phones): the car accelerates on its own, you steer with the big
-  corner buttons — or hold a half of the screen — and brake with BRK; the sand
-  is a little kinder to thumbs.
-- **Sound** — a synthesized engine note that follows your speed, plus
-  countdown, lap and finish jingles, all from the Web Audio API.
-- **Best race time** is saved in localStorage.
+- A full circuit on one 1280×720 screen: start straight, S-bend, hairpin,
+  an oasis in the infield and a grandstand full of spectators.
+- Lap counter, live positions with a running order, race / lap / best
+  times and a km/h speedometer — all in the frame, all the time.
+- Arcade physics with real drift: push too hard and the rear steps out,
+  laying skid marks that fade over the next few seconds.
+- Off the asphalt the sand caps your speed and throws up dust. Touch
+  players get a gentler sand penalty, because fingertip steering is
+  coarser than a keyboard.
+- Countdown start, FINAL LAP banner, and a finish screen with the full
+  standings and everyone's times.
 
-## Running
+## Controls
 
-No build step — open `game/index.html` in a desktop browser, or serve it:
+| Input | Action |
+| --- | --- |
+| ↑ / W, ↓ / S | Accelerate, brake / reverse |
+| ← → / A D | Steer |
+| P | Pause |
+| R | Restart the race |
+| M | Mute |
+| Touch | Auto-accelerates; big ◀ ▶ steering buttons in the bottom corners, GAS / BRK pedals above them, steering smoothed so taps don't spin the car |
 
-```
-node serve.ts
-```
+## Layout
 
-then open http://localhost:8080. `main.ts` is the make.fun hand-in program
-(it copies `game/` and `screenshots/` to the output directory and writes
-`dossier.json`):
+- `main.ts` — the hand-in program: copies `game/` and `screenshots/` to
+  the output directory and writes `dossier.json` with the vendored
+  library (`MAKEFUN_OUTPUT_DIR` stands in for `/output` locally).
+- `game/` — the playable game: `index.html`, `styles.css`, and ES modules
+  under `game/src/`, one job each — `config` (constants), `random`
+  (seeded RNG), `track` (the circuit), `cars` (physics and AI), `input`
+  (keyboard and touch), `race` (the state machine), `render` (canvas
+  drawing and HUD), `sound` (Web Audio), `shots` (the staged scenes the
+  screenshots were captured from) and `main` (boot and loop).
+- `screenshots/` — four real renders of the game at 1280×720, staged
+  through `?shot=grid|race|duel|finish&seed=7`.
+- `serve.ts` — a tiny local server for `game/`.
+- `vendor/makefun-game.ts` — the make.fun dossier library, copied from
+  the competition kit unchanged.
 
-```
+## Handing it in locally
+
+```sh
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 ```
 
-## Files
+Run it twice and compare: the output is byte-for-byte identical.
 
-- `game/index.html` — the page: canvas, styles and the on-screen touch buttons.
-- `game/src/` — the game itself, one job per module: `config` (every tuning
-  number and colour), `track` (the circuit), `cars` (physics and the rival
-  drivers), `race` (grid, laps, standings), `input` (keyboard, mouse, touch),
-  `render` (all drawing and the HUD), `sound`, `shots` (the staged screenshot
-  scenes) and `main` (boot and the game loop). No libraries, no images, no
-  network requests.
-- `screenshots/` — 1-grid.jpg, 2-race.jpg, 3-duel.jpg, 4-finish.jpg, real
-  renders of the game (see `shots.json` for the staged scenes).
-- `vendor/makefun-game.ts` — the make.fun dossier library, copied unchanged
-  from the competition kit.
-- `serve.ts` — a tiny dev-only static server for `game/`.
-- `main.ts` — the hand-in program for the make.fun harness.
+## License
+
+MIT — see [LICENSE](LICENSE).
