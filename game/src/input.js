@@ -46,6 +46,7 @@ export function createInput(canvas) {
     buttons: { left: false, right: false, gas: false, brake: false },
     _held: new Set(),
     _flags: { confirm: false, back: false, pause: false, restart: false, mute: false, any: false },
+    _press: { left: false, right: false, up: false, down: false },
     _digit: 0,
   };
 
@@ -53,6 +54,9 @@ export function createInput(canvas) {
     const name = KEYMAP[e.code];
     if (name) {
       input._held.add(name);
+      // Directional presses are also latched as one-shot flags, so a
+      // quick tap still moves a menu cursor on a slow frame rate.
+      if (name in input._press) input._press[name] = true;
       if (name === 'confirm') input._flags.confirm = true;
       if (name === 'back') input._flags.back = true;
       if (name === 'pause') input._flags.pause = true;
@@ -93,7 +97,10 @@ export function createInput(canvas) {
     if (e.pointerType === 'touch' || e.pointerType === 'pen') input.touchMode = true;
     const p = toStage(e);
     pointers.set(e.pointerId, buttonAt(p.x, p.y));
-    if (!pointers.get(e.pointerId)) input._flags.confirm = true; // tap = confirm
+    const hit = pointers.get(e.pointerId);
+    if (!hit) input._flags.confirm = true; // tap = confirm
+    if (hit === 'left') input._press.left = true;
+    if (hit === 'right') input._press.right = true;
     input._flags.any = true;
     refreshButtons();
   });
@@ -157,14 +164,20 @@ export function updateInput(input, dt, playerSpeed) {
 }
 
 // Consume the edge-triggered flags (and the digit key) for this step.
+// The returned object also carries `press`, the latched directional
+// presses since the last step, for reliable menu taps.
 export function takeFlags(input) {
-  const f = { ...input._flags, digit: input._digit };
+  const f = { ...input._flags, digit: input._digit, press: { ...input._press } };
   input._flags.confirm = false;
   input._flags.back = false;
   input._flags.pause = false;
   input._flags.restart = false;
   input._flags.mute = false;
   input._flags.any = false;
+  input._press.left = false;
+  input._press.right = false;
+  input._press.up = false;
+  input._press.down = false;
   input._digit = 0;
   return f;
 }

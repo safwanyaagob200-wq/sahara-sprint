@@ -62,10 +62,20 @@ function axisY(input) {
   return y;
 }
 
-// One menu step: handles a latched directional move. Returns the move
-// (-1/0/+1) on the requested axis once per press-and-hold cycle.
-function menuMove(game, input, axis, dt) {
+// One menu step: handles a directional move. A latched one-shot
+// press (flags.press) always registers, even if the key was released
+// between frames; a held key repeats after a short cooldown.
+function menuMove(game, input, axis, dt, flags) {
   game.menuCool -= dt;
+  if (flags && flags.press) {
+    const p = axis === 'x'
+      ? (flags.press.right ? 1 : 0) - (flags.press.left ? 1 : 0)
+      : (flags.press.down ? 1 : 0) - (flags.press.up ? 1 : 0);
+    if (p !== 0) {
+      game.menuCool = 0.24;
+      return p;
+    }
+  }
   const v = axis === 'x' ? axisX(input) : axisY(input);
   if (v === 0) {
     game.menuCool = 0;
@@ -396,7 +406,7 @@ export function updateGame(game, input, sound, dt) {
       break;
     }
     case 'select': {
-      const move = menuMove(game, input, 'x', dt);
+      const move = menuMove(game, input, 'x', dt, flags);
       if (move !== 0) { game.carChoice = (game.carChoice + move + PLAYER_CARS.length) % PLAYER_CARS.length; sound.uiMove(); }
       if (flags.digit >= 1 && flags.digit <= PLAYER_CARS.length) game.carChoice = flags.digit - 1;
       if (flags.confirm) { game.screen = 'mode'; sound.uiPick(); }
@@ -404,7 +414,7 @@ export function updateGame(game, input, sound, dt) {
       break;
     }
     case 'mode': {
-      const move = menuMove(game, input, 'y', dt) || menuMove(game, input, 'x', dt);
+      const move = menuMove(game, input, 'y', dt, flags) || menuMove(game, input, 'x', dt, flags);
       if (move !== 0) { game.modeChoice = (game.modeChoice + move + 3) % 3; sound.uiMove(); }
       if (flags.digit >= 1 && flags.digit <= 3) game.modeChoice = flags.digit - 1;
       if (flags.confirm) {
@@ -416,7 +426,7 @@ export function updateGame(game, input, sound, dt) {
       break;
     }
     case 'track': {
-      const move = menuMove(game, input, 'x', dt);
+      const move = menuMove(game, input, 'x', dt, flags);
       if (move !== 0) { game.trackChoice = (game.trackChoice + move + TRACKS.length) % TRACKS.length; sound.uiMove(); }
       if (flags.digit >= 1 && flags.digit <= TRACKS.length) game.trackChoice = flags.digit - 1;
       if (flags.confirm) {
