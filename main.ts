@@ -1,27 +1,34 @@
-// Sahara Sprint — the hand-in program for make.fun's best-racing-game
-// bounty (Node 22, standard library only).
+// Sahara Sprint — entry builder (Node 22, standard library only).
 //
-// The game itself is the static site in game/ beside this file: it plays
-// offline in a browser with no build step. This program's whole job is to
-// deliver it: copy game/ and screenshots/ into the output directory and
-// write dossier.json there with the vendored make.fun library, so the
-// scorer can rebuild the same dossier from the same files and compare.
+// The game itself lives in game/ as plain static files (index.html plus ES
+// modules, no build step, no network). This program hands it in: it copies
+// game/ and screenshots/ into the output directory and writes dossier.json
+// with the vendored make.fun library.
 //
 //   mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 //
-// MAKEFUN_OUTPUT_DIR stands in for /output outside the grader.
+// Outside the grader's container MAKEFUN_OUTPUT_DIR stands in for /output.
+// The run is deterministic: the same input tree always yields the same bytes.
 
 import { cpSync, existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { buildDossier, DossierError, type DossierCaps } from './vendor/makefun-game.ts';
+import { buildDossier, DossierError } from './vendor/makefun-game.ts';
+import type { DossierCaps } from './vendor/makefun-game.ts';
 
-const here = fileURLToPath(new URL('.', import.meta.url));
-const out = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
+const root = fileURLToPath(new URL('.', import.meta.url));
+const outDir = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
 
-// The caps are the scorer's own: an entry over any of them is one the
-// scorer would refuse, so buildDossier is told to refuse it first, here,
-// where the refusal can still be read.
+mkdirSync(outDir, { recursive: true });
+cpSync(join(root, 'game'), join(outDir, 'game'), { recursive: true });
+mkdirSync(join(outDir, 'screenshots'), { recursive: true });
+if (existsSync(join(root, 'screenshots'))) {
+  cpSync(join(root, 'screenshots'), join(outDir, 'screenshots'), { recursive: true });
+}
+
+// The caps the scorer enforces (see the kit's gate): at most 4 screenshots of
+// 256 KiB each, at most 993 entries / 48 MiB under game/, paths under 1000
+// bytes, and the dossier's inlined source text capped at 160 KiB.
 const caps: DossierCaps = {
   text_max_bytes: 163840,
   screenshots: { max: 4, max_bytes: 262144 },
@@ -30,21 +37,11 @@ const caps: DossierCaps = {
   game_path_max_bytes: 1000,
 };
 
-mkdirSync(out, { recursive: true });
-cpSync(join(here, 'game'), join(out, 'game'), { recursive: true });
-mkdirSync(join(out, 'screenshots'), { recursive: true });
-if (existsSync(join(here, 'screenshots'))) {
-  cpSync(join(here, 'screenshots'), join(out, 'screenshots'), { recursive: true });
-}
-
 try {
-  const dossier = buildDossier(out, caps);
-  writeFileSync(join(out, 'dossier.json'), dossier);
-  console.log(`sahara-sprint: game, screenshots and dossier.json written to ${out}`);
+  writeFileSync(join(outDir, 'dossier.json'), buildDossier(outDir, caps));
 } catch (err) {
   if (err instanceof DossierError) {
-    console.error(`sahara-sprint: the dossier library refused this entry: ${err.message}`);
-    console.error('Fix the file it names and run again — the scorer would refuse the same thing.');
+    console.error(`main.ts: dossier refused: ${err.message}`);
     process.exitCode = 1;
   } else {
     throw err;

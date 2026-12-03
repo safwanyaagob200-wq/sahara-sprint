@@ -4,72 +4,63 @@
 
 # Sahara Sprint — Grand Prix of the Golden Dunes
 
-An original top-down circuit racer built for the
-[make.fun best racing game bounty](https://make.fun/bounty/best-racing-game-20261202-2000).
-One screen, one desert circuit, four cars, three laps — and the sand is
-always waiting for anyone who gets greedy in the corners.
+A top-down desert circuit racer that runs entirely in the browser: no build
+step, no assets, no network. Two circuits, six cars, one golden falcon.
 
-**Play it:** open `game/index.html` in a desktop browser, or run
-`node serve.ts` and visit <http://localhost:8080>. No build step, no
-network, no assets: every sprite is drawn in code and every sound is a
-Web Audio bleep.
+## The game
 
-## The race
+- **Six-car fields** — you drive the gold **Golden Falcon** against five
+  rivals (Sirocco, Mirage, Nomad, Dune Viper, Sandstorm) with distinct AI
+  skills and gentle rubber-banding, so the pack stays close and honest.
+- **Two tracks** — *Golden Dunes*, a flowing daytime desert circuit, and
+  *Oasis Dusk*, a tighter course at sunset with headlight glow, palm shade
+  and a glinting oasis.
+- **Championship mode** — race both tracks back to back, score points by
+  finishing position (10/8/6/5/4/3), and lift the Golden Dunes trophy on the
+  champion screen. Or take a single 3-lap Quick Race on either track.
+- **Arcade handling** — speed-scaled steering with a touch of drift, sand
+  that drags you down off-line, dust bursts, fading skid marks, soft car
+  bumps, a 3-2-1-GO countdown and a FINAL LAP flash.
+- **Full HUD** — lap counter, live position tower, race / lap / best times
+  and a km/h speed readout.
+- **Keyboard and touch** — arrows or WASD (P pause, R restart, M mute); on
+  touch screens the car auto-accelerates and big corner buttons steer, with
+  GAS/BRK pedals.
+- **Sound** — small Web Audio bleeps and an engine hum, synthesized live;
+  nothing is loaded.
 
-You drive the gold **Golden Falcon** (الصقر الذهبي) against three AI
-rivals — **Sirocco**, **Mirage** and **Nomad** — each with its own pace.
-The AI steers a racing line, brakes for the hard bends, and is
-rubber-banded by ±6% against your progress, so the pack stays in sight
-for the whole race instead of stringing out by lap two.
+## Run it
 
-- A full circuit on one 1280×720 screen: start straight, S-bend, hairpin,
-  an oasis in the infield and a grandstand full of spectators.
-- Lap counter, live positions with a running order, race / lap / best
-  times and a km/h speedometer — all in the frame, all the time.
-- Arcade physics with real drift: push too hard and the rear steps out,
-  laying skid marks that fade over the next few seconds.
-- Off the asphalt the sand caps your speed and throws up dust. Touch
-  players get a gentler sand penalty, because fingertip steering is
-  coarser than a keyboard.
-- Countdown start, FINAL LAP banner, and a finish screen with the full
-  standings and everyone's times.
+```sh
+node serve.ts            # then open http://localhost:8080
+```
 
-## Controls
-
-| Input | Action |
-| --- | --- |
-| ↑ / W, ↓ / S | Accelerate, brake / reverse |
-| ← → / A D | Steer |
-| P | Pause |
-| R | Restart the race |
-| M | Mute |
-| Touch | Auto-accelerates; big ◀ ▶ steering buttons in the bottom corners, GAS / BRK pedals above them, steering smoothed so taps don't spin the car |
-
-## Layout
-
-- `main.ts` — the hand-in program: copies `game/` and `screenshots/` to
-  the output directory and writes `dossier.json` with the vendored
-  library (`MAKEFUN_OUTPUT_DIR` stands in for `/output` locally).
-- `game/` — the playable game: `index.html`, `styles.css`, and ES modules
-  under `game/src/`, one job each — `config` (constants), `random`
-  (seeded RNG), `track` (the circuit), `cars` (physics and AI), `input`
-  (keyboard and touch), `race` (the state machine), `render` (canvas
-  drawing and HUD), `sound` (Web Audio), `shots` (the staged scenes the
-  screenshots were captured from) and `main` (boot and loop).
-- `screenshots/` — four real renders of the game at 1280×720, staged
-  through `?shot=grid|race|duel|finish&seed=7`.
-- `serve.ts` — a tiny local server for `game/`.
-- `vendor/makefun-game.ts` — the make.fun dossier library, copied from
-  the competition kit unchanged.
-
-## Handing it in locally
+## Hand it in
 
 ```sh
 mkdir -p out && MAKEFUN_OUTPUT_DIR=out node main.ts
 ```
 
-Run it twice and compare: the output is byte-for-byte identical.
+`main.ts` copies `game/` and `screenshots/` to the output directory and
+writes `dossier.json` with the vendored make.fun library. Running it twice
+produces identical bytes.
+
+## Layout
+
+- `game/index.html` — the page; `game/styles.css` — page and touch controls.
+- `game/src/` — one job per module: `config` (constants and roster),
+  `random` (seeded RNG), `tracks` (both circuits and their scenery),
+  `cars` (physics and AI drivers), `input` (keyboard and touch),
+  `race` (state machine, timing, championship), `render` (track painting,
+  HUD and screens), `sound` (Web Audio), `shots` (staged screenshot
+  scenes), `main` (boot and loop).
+- `vendor/makefun-game.ts` — the make.fun dossier library, vendored
+  unchanged from the competition kit.
+
+An entry to the make.fun bounty
+[best-racing-game-20261202-2000](https://make.fun/bounty/best-racing-game-20261202-2000).
+Referral: [make.fun/r/r4ps8fd3](https://make.fun/r/r4ps8fd3).
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT — see `LICENSE`.
