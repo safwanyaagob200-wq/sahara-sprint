@@ -106,7 +106,7 @@ export function makeCar(def, isPlayer) {
     drift: 0,
     steerVis: 0,
     band: 1, // current rubber-band multiplier (AI only)
-    wobble: Math.random() * 0, // replaced by seeded value at grid time
+    wobble: 0, // seeded per-driver phase, assigned at grid time
   };
 }
 
@@ -240,7 +240,9 @@ export function aiInput(car, track, cars, player, rng) {
 
   const speed = Math.abs(car.vf);
   const look = AI.lookaheadBase + speed * AI.lookaheadPerSpeed;
-  let lateral = car.def.lineBias + Math.sin(car.totalProgress * 0.004 + car.wobble) * 5;
+  // Player definitions carry no lineBias/skill; the AI only drives
+  // them in staged scenes, so fall back to neutral values.
+  let lateral = (car.def.lineBias || 0) + Math.sin(car.totalProgress * 0.004 + car.wobble) * 5;
 
   // Avoidance: if a car is just ahead and close laterally, shift away.
   for (const other of cars) {
@@ -266,7 +268,7 @@ export function aiInput(car, track, cars, player, rng) {
   const aheadIdx = (car.sampleIdx + 14) % track.count;
   const curv = Math.abs(track.samples[aheadIdx].curv);
   const cornerSpeed = clamp(1.6 / (curv * 900 + 0.35), 120, 400);
-  const topNow = stats.top * car.band * (0.94 + car.def.skill * 0.06);
+  const topNow = stats.top * car.band * (0.94 + (car.def.skill ?? 0.93) * 0.06);
   let throttle = 1;
   let brake = 0;
   if (car.vf > Math.min(topNow, cornerSpeed)) {
@@ -289,7 +291,7 @@ export function collideCars(cars, onSpark) {
       const dx = b.x - a.x;
       const dy = b.y - a.y;
       const d2 = dx * dx + dy * dy;
-      if (d2 >= (R * 2) * (R * 2) || d2 === 0) continue;
+      if (!Number.isFinite(d2) || d2 >= (R * 2) * (R * 2) || d2 === 0) continue;
       const d = Math.sqrt(d2);
       const nx = dx / d;
       const ny = dy / d;

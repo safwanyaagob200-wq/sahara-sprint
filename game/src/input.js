@@ -147,7 +147,6 @@ export function updateInput(input, dt, playerSpeed) {
     if (input.steer < target) input.steer = Math.min(target, input.steer + step);
     else if (input.steer > target) input.steer = Math.max(target, input.steer - step);
     const fade = 1 - TOUCH.highSpeedFade * clamp(Math.abs(playerSpeed) / 310, 0, 1);
-    input.steer *= 1; // keep raw steer; fade applied below via effectiveSteer
     input.effectiveSteer = input.steer * fade;
   } else {
     const step = 11 * dt;
@@ -155,12 +154,6 @@ export function updateInput(input, dt, playerSpeed) {
     else if (input.steer > input.steerTarget) input.steer = Math.max(input.steerTarget, input.steer - step);
     input.effectiveSteer = input.steer;
   }
-}
-
-// Menu navigation helpers: the axes double as menu controls.
-export function menuMove(input) {
-  // Returns -1, 0 or +1 when a fresh directional press lands this step.
-  return 0; // menus poll steer/throttle edges in race.js via _menuLatch
 }
 
 // Consume the edge-triggered flags (and the digit key) for this step.

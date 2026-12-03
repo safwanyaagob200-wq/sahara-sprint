@@ -1060,13 +1060,18 @@ function drawPodium(ctx, game) {
 
   if (isChamp) {
     drawPointsTable(ctx, champTable(game), 880, 210, 340);
+    // Leg winners get their own panel on the left, clear of the table.
+    ctx.fillStyle = 'rgba(16,17,22,0.85)';
+    roundRect(ctx, 60, 512, 330, 118, 12);
+    ctx.fill();
     ctx.font = `bold 15px ${FONT}`;
-    ctx.fillStyle = '#e8ddc4';
+    ctx.fillStyle = '#b9b4a6';
     ctx.textAlign = 'left';
-    ctx.fillText('LEG WINNERS', 906, 196);
+    ctx.fillText('LEG WINNERS', 84, 542);
+    ctx.font = `bold 16px ${FONT}`;
     game.champOrders.forEach((ord, i) => {
       ctx.fillStyle = '#f6f2e6';
-      ctx.fillText(`${TRACKS[i].def.name}: ${ord[0]}`, 906, 540 + i * 24);
+      ctx.fillText(`${TRACKS[i].def.name}: ${ord[0]}`, 84, 572 + i * 24);
     });
   } else {
     // Full race classification on the left.

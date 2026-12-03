@@ -11,8 +11,8 @@
 //   canyon  the field strung through a Canyon Run S-bend
 //   podium  the championship podium with the points table
 
-import { FIXED_DT, LAPS_PER_RACE } from './config.js';
-import { RIVALS, aiInput, collideCars, makeCar, stepCar, updateProgress } from './cars.js';
+import { FIXED_DT } from './config.js';
+import { PLAYER_CARS, RIVALS, aiInput, collideCars, makeCar, stepCar, updateProgress } from './cars.js';
 import { addSkid, createParticles, emitConfetti, emitDust, emitSmoke, emitSparks, emitStreak, updateParticles } from './particles.js';
 import { CONFETTI_COLORS, computePositions, setupRace } from './race.js';
 import { mulberry32 } from './random.js';
@@ -129,11 +129,11 @@ export function setupShot(game, name, seed) {
     game.mode = 'champ';
     game.leg = 2;
     game.track = TRACKS[2];
-    const player = makeCar(gamePlayerDef(game), true);
+    const player = makeCar(PLAYER_CARS[game.carChoice], true);
     game.player = player;
     const rivals = RIVALS.map((def) => makeCar(def, false));
     const byName = {};
-    rivals.forEach((r) => { byName[r.name] = r; });
+    rivals.forEach((r) => { byName[r.def.name] = r; });
     const finalOrder = [player, byName.Mirage, byName.Sirocco, byName['Dune Viper'], byName.Sandstorm, byName.Nomad, byName.Zephyr, byName.Boulder];
     finalOrder.forEach((car, i) => {
       car.finished = true;
@@ -164,12 +164,6 @@ export function setupShot(game, name, seed) {
   return false;
 }
 
-// The podium scene needs the player's chosen definition without
-// running a whole race setup.
-function gamePlayerDef(game) {
-  return game._playerDef || (game._playerDef = { id: 'falcon', name: 'Falcon GT', tag: '', color: '#f2b705', accent: '#23262d', stripe: '#23262d', number: 7, stats: { top: 302, accel: 158, grip: 7.6, turn: 3.15 } });
-}
-
 // True when the current URL asks for a staged scene.
 export function shotFromUrl() {
   const params = new URLSearchParams(window.location.search);
@@ -177,7 +171,3 @@ export function shotFromUrl() {
   if (!shot) return null;
   return { name: shot, seed: Number(params.get('seed') || '7') || 7 };
 }
-
-// LAPS_PER_RACE is part of the staged HUD numbers; referenced here so
-// the scene data stays honest if the format changes.
-export const SHOT_LAPS = LAPS_PER_RACE;

@@ -302,7 +302,7 @@ function onPlayerLap(game, sound) {
     showBanner(game, 'FINAL LAP', '');
     sound.lapChime();
   } else if (player.lapsDone > 1 && player.lapsDone < LAPS_PER_RACE) {
-    showBanner(game, `LAP ${player.lapsDone + 1}`, `best ${formatTime(player.bestLap)}`);
+    showBanner(game, `LAP ${player.lapsDone}`, `best ${formatTime(player.bestLap)}`);
     sound.lapChime();
   }
 }
@@ -455,9 +455,6 @@ export function updateGame(game, input, sound, dt) {
       }
       updateParticles(game.particles, dt);
       if (flags.confirm) {
-        if (game.mode === 'champ' && game.leg < TRACKS.length - 1 && !game.results) {
-          // not used: championship legs advance from standings
-        }
         game.screen = 'title';
         game.cars = [];
       }
