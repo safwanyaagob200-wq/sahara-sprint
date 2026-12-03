@@ -106,7 +106,10 @@ export function stepCar(car, ctrl, dt, track, fx) {
   car.sCont += ds;
   car.prevS = near.s;
   car.totalProg = car.sCont;
-  car.lapsDone = Math.floor((car.sCont + track.length) / track.length);
+  // sCont starts a few dozen px behind the line (negative), so a lap only
+  // counts when the continuous progress crosses a whole multiple of the
+  // track length — the first crossing merely starts lap 1.
+  car.lapsDone = Math.max(0, Math.floor(car.sCont / track.length));
   car.offroad = near.dist > 42;
 
   // Effects: dust on sand, smoke and skids when the tail steps out.

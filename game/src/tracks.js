@@ -92,7 +92,7 @@ function buildGeometry(points) {
     let sum = 0;
     for (let k = -3; k <= 3; k++) {
       const a = samples[(i + k + samples.length) % samples.length].ang;
-      const b = samples[(i + k + 1) % samples.length].ang;
+      const b = samples[(i + k + 1 + samples.length) % samples.length].ang;
       let d = b - a;
       while (d > Math.PI) d -= Math.PI * 2;
       while (d < -Math.PI) d += Math.PI * 2;
@@ -265,8 +265,8 @@ function paintBackground(track) {
     let guard = 0;
     while (mesas.length < th.mesas && guard++ < 300) {
       const x = range(rng, 60, W - 60), y = range(rng, 50, H - 50);
-      if (track.nearest(x, y, -1).dist < ROAD_HALF + 95) continue;
-      mesas.push({ x, y, s: range(rng, 0.8, 1.5), rot: range(rng, 0, Math.PI) });
+      if (track.nearest(x, y, -1).dist < ROAD_HALF + 118) continue;
+      mesas.push({ x, y, s: range(rng, 0.75, 1.3), rot: range(rng, 0, Math.PI) });
     }
     for (const m of mesas) drawMesa(ctx, m);
   }
@@ -323,9 +323,27 @@ function paintBackground(track) {
   ctx.stroke();
   ctx.setLineDash([]);
 
-  // Start/finish: checkered strip across the road at sample 0, plus the
-  // gantry banner over it and faint grid slots behind it.
+  // Start/finish: the gantry goes down first, then the checkered strip is
+  // painted over its feet so the line itself stays crisp, and faint grid
+  // slots sit behind it.
   const s0 = samples[0];
+  ctx.save();
+  ctx.translate(s0.x, s0.y);
+  ctx.rotate(s0.ang);
+  ctx.fillStyle = '#33291d';
+  ctx.fillRect(-4, -ROAD_HALF - 16, 8, 12);
+  ctx.fillRect(-4, ROAD_HALF + 4, 8, 12);
+  ctx.fillStyle = '#7d1d10';
+  ctx.fillRect(-10, -ROAD_HALF - 14, 20, ROAD_HALF * 2 + 28);
+  ctx.fillStyle = '#f7e8c8';
+  ctx.font = 'bold 11.5px Verdana, sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.save();
+  ctx.rotate(Math.PI / 2);
+  ctx.fillText('SAHARA SPRINT', 0, 1);
+  ctx.restore();
+  ctx.restore();
   ctx.save();
   ctx.translate(s0.x, s0.y);
   ctx.rotate(s0.ang);
@@ -347,50 +365,29 @@ function paintBackground(track) {
     ctx.strokeRect(-16, -11, 32, 22);
     ctx.restore();
   }
-  // Gantry: posts on both kerbs and a banner naming the race.
-  const nx = Math.cos(s0.ang + Math.PI / 2), ny = Math.sin(s0.ang + Math.PI / 2);
-  ctx.save();
-  ctx.translate(s0.x, s0.y);
-  ctx.rotate(s0.ang);
-  ctx.fillStyle = '#33291d';
-  ctx.fillRect(-4, -ROAD_HALF - 16, 8, 12);
-  ctx.fillRect(-4, ROAD_HALF + 4, 8, 12);
-  ctx.fillStyle = '#7d1d10';
-  ctx.fillRect(-13, -ROAD_HALF - 14, 26, ROAD_HALF * 2 + 28);
-  ctx.fillStyle = '#f7e8c8';
-  ctx.font = 'bold 15px Verdana, sans-serif';
-  ctx.textAlign = 'center';
-  ctx.textBaseline = 'middle';
-  ctx.save();
-  ctx.rotate(Math.PI / 2);
-  ctx.fillText('S A H A R A   S P R I N T', 0, 1);
-  ctx.restore();
-  ctx.restore();
-  void nx; void ny;
-
   // Grandstand on the outside of the start straight: frame, crowd, roof.
   const g = track.grandstand;
   ctx.save();
   ctx.translate(g.x, g.y);
   ctx.rotate(g.ang);
   ctx.fillStyle = 'rgba(0,0,0,0.22)';
-  ctx.fillRect(-72, -14, 156, 52);
+  ctx.fillRect(-64, -12, 138, 46);
   ctx.fillStyle = '#8a6a44';
-  ctx.fillRect(-78, -20, 156, 46);
+  ctx.fillRect(-69, -17, 138, 40);
   const crng = makeRng(seedFrom(def.name + 'crowd'));
   const shirt = ['#d8402e', '#2e7fd8', '#f2b01e', '#3fae5a', '#e8e3d8', '#e07fb0'];
   for (let row = 0; row < 4; row++) {
-    for (let i = 0; i < 26; i++) {
+    for (let i = 0; i < 23; i++) {
       ctx.fillStyle = shirt[Math.floor(crng() * shirt.length)];
-      ctx.fillRect(-72 + i * 5.8, -15 + row * 10, 3.6, 5);
+      ctx.fillRect(-63 + i * 5.8, -13 + row * 9, 3.6, 5);
     }
   }
   ctx.fillStyle = '#5d3a1e';
-  ctx.fillRect(-82, -27, 164, 9);
+  ctx.fillRect(-73, -24, 146, 9);
   ctx.fillStyle = '#f7e8c8';
-  ctx.font = 'bold 9px Verdana, sans-serif';
+  ctx.font = 'bold 8.5px Verdana, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('GRAND PRIX OF THE GOLDEN DUNES', 0, -22.5);
+  ctx.fillText('GRAND PRIX OF THE GOLDEN DUNES', 0, -19.5);
   ctx.restore();
 
   // Scattered scenery, kept off the road by scatter().
@@ -510,8 +507,8 @@ function buildTrack(index) {
   let gx = Math.cos(s0.ang + Math.PI / 2), gy = Math.sin(s0.ang + Math.PI / 2);
   if ((s0.x + gx * 90 - cx) ** 2 + (s0.y + gy * 90 - cy) ** 2 < (s0.x - gx * 90 - cx) ** 2 + (s0.y - gy * 90 - cy) ** 2) { gx = -gx; gy = -gy; }
   track.grandstand = {
-    x: Math.max(95, Math.min(W - 95, s0.x + gx * (ROAD_HALF + 62))),
-    y: Math.max(60, Math.min(H - 60, s0.y + gy * (ROAD_HALF + 62))),
+    x: Math.max(95, Math.min(W - 95, s0.x + gx * (ROAD_HALF + 76))),
+    y: Math.max(60, Math.min(H - 60, s0.y + gy * (ROAD_HALF + 76))),
     ang: s0.ang,
   };
 

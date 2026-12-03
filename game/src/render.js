@@ -342,7 +342,7 @@ export function drawScene(ctx, race, input, now) {
   drawParticles(ctx, race, ['dust', 'smoke']);
 
   const theme = race.track ? race.track.def.theme : 'dunes';
-  const glow = theme === 'dusk' ? 1 : theme === 'canyon' ? 0.45 : 0;
+  const glow = theme === 'dusk' ? 1 : theme === 'canyon' ? 0.35 : 0;
 
   const inRace = race.screen === 'racing' || race.screen === 'countdown';
   if (race.screen === 'title' || race.screen === 'ttselect') {
@@ -379,8 +379,7 @@ export function drawScene(ctx, race, input, now) {
   if (race.screen === 'countdown') {
     const n = Math.ceil(race.countT);
     dim(ctx, 0.18);
-    text(ctx, race.track.name.toUpperCase(), W / 2, 210, { size: 30, align: 'center', color: '#ffd34d' });
-    text(ctx, n >= 1 ? String(n) : 'GO!', W / 2, 300, { size: 110, align: 'center', color: '#f7e8c8' });
+    text(ctx, n >= 1 ? String(n) : 'GO!', W / 2, 322, { size: 118, align: 'center', color: '#f7e8c8' });
   }
   if (race.banner) {
     const b = race.banner;

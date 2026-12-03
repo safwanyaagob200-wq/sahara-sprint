@@ -52,25 +52,27 @@ export function setupShot(race, name, seed) {
     const track = race.track, L = track.length;
     race.cars = createCars(track);
     const [sirocco, mirage, player, nomad, viper, sand] = race.cars;
-    // Three abreast at the line on the final lap: Falcon centre, Sirocco
-    // low, Mirage high, all but touching the checkers.
-    placeOnTrack(race, player, L - 12, 0, 278);
-    placeOnTrack(race, sirocco, L - 19, -27, 271);
-    placeOnTrack(race, mirage, L - 26, 27, 266);
-    placeOnTrack(race, nomad, L - 120, -14, 240);
-    placeOnTrack(race, viper, L - 165, 18, 232);
-    placeOnTrack(race, sand, L - 260, -4, 218);
-    for (const [car, s] of [[player, L - 12], [sirocco, L - 19], [mirage, L - 26], [nomad, L - 120], [viper, L - 165], [sand, L - 260]]) {
+    // Three abreast straddling the line on the final lap: Falcon centre
+    // with its nose over the checkers, Sirocco low, Mirage high.
+    placeOnTrack(race, player, L - 3, 0, 285);
+    placeOnTrack(race, sirocco, L - 11, -27, 274);
+    placeOnTrack(race, mirage, L - 19, 27, 268);
+    placeOnTrack(race, nomad, L - 95, -14, 244);
+    placeOnTrack(race, viper, L - 140, 18, 236);
+    placeOnTrack(race, sand, L - 215, -4, 220);
+    for (const [car, s] of [[player, L - 3], [sirocco, L - 11], [mirage, L - 19], [nomad, L - 95], [viper, L - 140], [sand, L - 215]]) {
       car.sCont = (LAPS - 1) * L + s;
       car.totalProg = car.sCont;
       car.lapsDone = LAPS - 1;
     }
     computePositions(race.cars);
     race.order = [...race.cars].sort((a, b) => a.pos - b.pos);
-    burstDust(race, player, 7);
-    burstDust(race, sirocco, 6);
-    burstDust(race, mirage, 6);
+    burstDust(race, player, 11);
+    burstDust(race, sirocco, 9);
+    burstDust(race, mirage, 9);
+    burstDust(race, nomad, 5);
     race.spawnSmoke(player.x - 12, player.y + 6);
+    race.spawnSmoke(player.x - 20, player.y - 4);
     race.spawnSmoke(sirocco.x - 10, sirocco.y - 8);
     race.screen = 'racing';
     race.raceTime = 186.4;
@@ -86,19 +88,24 @@ export function setupShot(race, name, seed) {
     race.champ = null;
     const track = race.track, L = track.length;
     race.cars = createCars(track);
-    // The pack, mid-bend in the canyon on lap 2.
-    let bend = 0, worst = -1;
-    track.samples.forEach((s, i) => {
-      if (i > L / 18 && i < track.samples.length - 40 && s.curv > worst) { worst = s.curv; bend = i; }
+    // The pack strung through a bend in the canyon on lap 2: pick a sharp
+    // sample in the middle of the frame (never the start corner) so the
+    // composition stays central.
+    let bend = 0, bestScore = -Infinity;
+    track.samples.forEach((s) => {
+      if (s.curv < 0.045) return;
+      if (s.cum < L * 0.15 || s.cum > L * 0.88) return;
+      const score = s.curv * 1000 - Math.hypot(s.x - 620, s.y - 310) * 0.05;
+      if (score > bestScore) { bestScore = score; bend = track.samples.indexOf(s); }
     });
     const baseS = track.samples[bend].cum;
     const spots = [
-      [0, 2, 252], [1, -16, 246], [2, 14, 258], [3, -30, 228], [4, 34, 236], [5, -52, 214],
+      [0, 0, 0, 254], [1, -36, -16, 247], [2, -72, 14, 259], [3, -110, -9, 231], [4, -148, 20, 238], [5, -190, -18, 216],
     ];
-    for (const [carI, off, vF] of spots) {
+    for (const [carI, off, lat, vF] of spots) {
       const car = race.cars[carI];
       const s = baseS + off;
-      placeOnTrack(race, car, s, [0, -17, 15, -8, 22, -24][carI], vF);
+      placeOnTrack(race, car, s, lat, vF);
       car.sCont = L + s;
       car.totalProg = car.sCont;
       car.lapsDone = 1;
